@@ -1,5 +1,36 @@
-# Blood MLCheck v0.3.0
+# Blood MLCheck v0.4.0 development
 
+**Development branch — v0.3.0 remains the verified baseline on main.** This adds an independent PyTorch reference harness rather than a new training framework.
+
+## Independent PyTorch oracle (v0.4)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+# macOS: python -m pip install torch==2.9.1
+# Linux CPU:
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1
+python -m unittest discover -s oracle -v
+python oracle/generate.py --out oracle-output
+MLCHECK_ORACLE_DIR="$PWD/oracle-output" MLCHECK_SEEDS=1024 bash validate.sh integration vm
+MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash validate.sh integration native
+```
+
+Use a fresh output directory for each generation. PyTorch generates CPU expected values for six chained three-step linear SGD traces, four cross-entropy fixtures and five matrix multiplication shapes per adapter (45 added test roots). The Blood core and BloodSpark are compared against FP64; BloodTorch against FP32. One added characterization test requires the known BloodTorch divergence, rather than declaring it conformant. The original test also detects the same issue.
+
+Optional **PyTorch-only** GPU parity (not Blood GPU validation): run `python oracle/generate.py --device mps --out oracle-mps` on Apple Silicon (FP32), or `--device cuda --out oracle-cuda` on a CUDA-enabled PyTorch installation (FP32/FP64). Unavailable hardware fails explicitly; MPS fallback must be disabled. The generated Blood fixtures always use the CPU oracle.
+
+To independently verify the candidate BloodTorch fix in a temporary copy, run:
+
+```bash
+MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash verify-torch-fix.sh native
+```
+
+This is an opt-in experiment; it does not change upstream or your checkout. The unpatched default validation remains the authoritative characterization.
+
+**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. Native v0.4 and actual GPU parity are pending. See V0.4-VERIFICATION.md.
+
+## Original v0.3.0 baseline and workflows
 An experimental, engine-neutral ML conformance package in Blood. This release
 includes separately authored adapter packages for real upstream BloodSpark
 and BloodTorch training engines; the core has no third-party package dependency.

@@ -8,3 +8,7 @@
 *.o
 *.obj
 .DS_Store
+
+__pycache__/
+.venv/
+oracle-output/

@@ -1,0 +1,49 @@
+namespace mlcheck
+
+/// A stateless, deterministic scalar objective is required by this contract.
+/// The candidate supplies analytical/autograd gradients, not a numerical oracle.
+pub service Objective {
+    fn loss(x: [f64]) -> f64 fails { Error }
+    fn gradient(x: [f64]) -> Vec<f64> fails { Error }
+}
+
+/// Central finite differences with scale-aware perturbations.
+/// Smooth, well-conditioned scalar FP64 objectives only in this initial API.
+pub fn gradcheck(x: [f64], eps: f64, t: Tolerance) -> Comparison needs { Objective } fails { Error } {
+    validate_tolerance(t)?
+    if x.len() == 0 || !eps.is_finite() || eps <= 0.0 || eps >= 0.1 {
+        fail .InvalidInput
+    }
+    let point: Vec<f64> = []
+    for v in x {
+        if !v.is_finite() { fail .InvalidInput }
+        point.push(v)
+    }
+    let base = Objective.loss(x)?
+    if !base.is_finite() { fail .InvalidNumerics }
+    let analytic = Objective.gradient(x)?
+    if analytic.len() != x.len() { fail .InvalidShape }
+    let numerical: Vec<f64> = []
+    for i in 0..x.len() {
+        let h = eps * std.num.max<f64>(1.0, x[i].abs())
+        let hi = x[i] + h
+        let lo = x[i] - h
+        let span = hi - lo
+        if !span.is_finite() || !hi.is_finite() || !lo.is_finite() || span <= 0.0 || hi == x[i] || lo == x[i] {
+            fail .InvalidNumerics
+        }
+        point[i] = hi
+        let high = Objective.loss(point)?
+        point[i] = lo
+        let low = Objective.loss(point)?
+        point[i] = x[i]
+        let delta = high - low
+        if !high.is_finite() || !low.is_finite() || !delta.is_finite() {
+            fail .InvalidNumerics
+        }
+        let grad = delta / span
+        if !grad.is_finite() { fail .InvalidNumerics }
+        numerical.push(grad)
+    }
+    compare(numerical, analytic, t)?
+}

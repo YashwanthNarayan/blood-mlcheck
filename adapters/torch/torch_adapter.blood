@@ -1,0 +1,239 @@
+namespace mlcheck_torch
+
+priv fn to_f32(x: [f64]) -> Vec<f32> fails { mlcheck.Error } {
+    let result: Vec<f32> = []
+    for v in x {
+        let f = v.to_f32()
+        if !f.is_finite() { fail .InvalidInput }
+        result.push(f)
+    }
+    move result
+}
+priv fn to_f64(x: [f32]) -> Vec<f64> {
+    let result: Vec<f64> = []
+    for v in x { result.push(v.to_f64()) }
+    move result
+}
+
+pub layer TorchTrainer: mlcheck.Trainer {
+    fn step(batch: mlcheck.Batch, w: [f64], rate: f64) -> mlcheck.Snapshot fails { mlcheck.Error } {
+        mlcheck.valid_batch(batch, w, rate)?
+        let rate32 = rate.to_f32()
+        if !rate32.is_finite() || rate32 <= 0.0f32 { fail .InvalidInput }
+        let x32 = to_f32(batch.x)?
+        let weights = to_f32(w[0..batch.features])?
+        let bias = to_f32([w[batch.features]])?
+        let target = to_f32(batch.y)?
+        let tape = torch.Tape.new()
+        let x = tape.leaf(move x32, [batch.rows, batch.features]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let p = tape.param(move weights, [batch.features, 1]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let b = tape.param(move bias, [1]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let pred = tape.linear(x, p, b) catch { _ => fail mlcheck.Error.BackendFailure }
+        let loss_id = tape.mse(pred, target) catch { _ => fail mlcheck.Error.BackendFailure }
+        tape.backward(loss_id) catch { _ => fail mlcheck.Error.BackendFailure }
+        let prediction = to_f64(tape.value_of(pred))
+        let loss = tape.value_of(loss_id)[0].to_f64()
+        let grad = to_f64(tape.grad_of(p))
+        grad.push(tape.grad_of(b)[0].to_f64())
+        let opt = torch.SGD.new(rate32)
+        opt.prepare(tape, [p, b])
+        opt.step(mut tape, [p, b])
+        let next = to_f64(tape.value_of(p))
+        next.push(tape.value_of(b)[0].to_f64())
+        mlcheck.Snapshot { prediction: move prediction, loss, grad: move grad, next: move next }
+    }
+}
+
+test "bloodTorch actual forward backward and SGD" {
+    let b = mlcheck.Batch { rows: 3, features: 2, x: [1.0, -2.0, 0.5, 1.0, -1.0, 2.0], y: [3.0, -1.0, 2.0] }
+    provide { TorchTrainer } {
+        let r = mlcheck.check_step(b, [0.3, -0.5, 0.1], 0.025, mlcheck.Tolerance { abs: 0.000005, rel: 0.00005 })?
+        assert r.stage == .Complete
+    }
+}
+
+@tag("seeded")
+test "bloodTorch seeded training" (seed: u64, mut t: std.Tape) {
+    let rows = t.pick(7) + 1
+    let cols = t.pick(9) + 1
+    let input: Vec<f64> = []
+    let target: Vec<f64> = []
+    let weights: Vec<f64> = []
+    for _ in 0..rows * cols { input.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..rows { target.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..cols + 1 { weights.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    let b = mlcheck.Batch { rows, features: cols, x: move input, y: move target }
+    provide { TorchTrainer } {
+        let r = mlcheck.check_step(b, weights, 0.01, mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 })?
+        assert r.stage == .Complete
+    }
+}
+
+pub layer TorchKernel: mlcheck.Kernel {
+    fn matmul(a: mlcheck.Matrix, b: mlcheck.Matrix) -> mlcheck.Matrix fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        mlcheck.validate_matrix(b)?
+        if a.cols != b.rows { fail .InvalidShape }
+        let av = to_f32(a.data)?
+        let bv = to_f32(b.data)?
+        let x = torch.Tensor.from_data(move av, [a.rows, a.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let y = torch.Tensor.from_data(move bv, [b.rows, b.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let r = x.matmul(y) catch { _ => fail mlcheck.Error.BackendFailure }
+        mlcheck.Matrix { rows: r.rows(), cols: r.cols(), data: to_f64(r.data) }
+    }
+    fn row_add(a: mlcheck.Matrix, row: [f64]) -> mlcheck.Matrix fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        if row.len() != a.cols { fail .InvalidShape }
+        let tape = torch.Tape.new()
+        let av = to_f32(a.data)?
+        let bv = to_f32(row)?
+        let x = tape.leaf(move av, [a.rows, a.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let b = tape.leaf(move bv, [a.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let result = tape.row_bias(x, b) catch { _ => fail mlcheck.Error.BackendFailure }
+        let shape = tape.shape_of(result)
+        mlcheck.Matrix { rows: shape[0], cols: shape[1], data: to_f64(tape.value_of(result)) }
+    }
+    fn row_sum(a: mlcheck.Matrix) -> Vec<f64> fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        let av = to_f32(a.data)?
+        let x = torch.Tensor.from_data(move av, [a.rows, a.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let ones = torch.Tensor.filled([a.cols, 1], 1.0f32)
+        let r = x.matmul(ones) catch { _ => fail mlcheck.Error.BackendFailure }
+        to_f64(r.data)
+    }
+    fn cross_entropy(logits: mlcheck.Matrix, labels: [u64]) -> f64 fails { mlcheck.Error } {
+        mlcheck.validate_matrix(logits)?
+        if labels.len() != logits.rows { fail .InvalidShape }
+        for label in labels { if label >= logits.cols { fail .InvalidInput } }
+        let tape = torch.Tape.new()
+        let av = to_f32(logits.data)?
+        let x = tape.leaf(move av, [logits.rows, logits.cols]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let result = tape.cross_entropy(x, labels) catch { _ => fail mlcheck.Error.BackendFailure }
+        tape.value_of(result)[0].to_f64()
+    }
+}
+
+test "bloodTorch kernel contracts" {
+    let a = mlcheck.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 3.0, -4.0, 5.0, -6.0] }
+    let b = mlcheck.Matrix { rows: 3, cols: 2, data: [7.0, 8.0, 9.0, -10.0, 11.0, 12.0] }
+    let logits = mlcheck.Matrix { rows: 2, cols: 3, data: [1001.0, 1002.0, 1003.0, -1003.0, -1001.0, -1002.0] }
+    let t = mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 }
+    provide { TorchKernel } {
+        assert mlcheck.check_matmul(a, b, t)?.verdict == .Match
+        assert mlcheck.check_row_add(a, [10.0, 20.0, 30.0], t)?.verdict == .Match
+        assert mlcheck.check_row_sum(a, t)?.verdict == .Match
+        assert mlcheck.check_cross_entropy(logits, [2, 1], t)?.verdict == .Match
+    }
+}
+
+pub layer TorchOptimizer: mlcheck.Optimizer {
+    fn advance(c: mlcheck.OptimizerConfig, w: [f64], g: [f64], state: mlcheck.OptimizerState) -> mlcheck.OptimizerSnapshot fails { mlcheck.Error } {
+        mlcheck.validate_optimizer(c, w, g, state)?
+        let rate = c.rate.to_f32()
+        let beta1 = c.beta1.to_f32()
+        if !rate.is_finite() || rate <= 0.0f32 || beta1 >= 1.0f32 { fail .InvalidInput }
+        let weights = to_f32(w)?
+        let grad = to_f32(g)?
+        let m = to_f32(state.m)?
+        let v = to_f32(state.v)?
+        let tape = torch.Tape.new()
+        let p = tape.param(move weights, [w.len()]) catch { _ => fail mlcheck.Error.BackendFailure }
+        tape.nodes[p].grad = move grad
+        let m_new: Vec<f64> = []
+        let v_new: Vec<f64> = []
+        if c.kind == .Adam {
+            let beta2 = c.beta2.to_f32()
+            let epsilon = c.epsilon.to_f32()
+            if beta2 >= 1.0f32 || !epsilon.is_finite() || epsilon <= 0.0f32 { fail .InvalidInput }
+            let opt = torch.Adam.new(rate)
+            opt.beta1 = beta1
+            opt.beta2 = beta2
+            opt.eps = epsilon
+            opt.prepare(tape, [p])
+            opt.m[0] = move m
+            opt.v[0] = move v
+            // The canonical state records a step, not beta powers; reconstruct them.
+            opt.b1t = if state.step == 0 { 1.0f32 } else { std.f32.pow(beta1, state.step.to_f32()) }
+            opt.b2t = if state.step == 0 { 1.0f32 } else { std.f32.pow(beta2, state.step.to_f32()) }
+            opt.step(mut tape, [p])
+            m_new = to_f64(opt.m[0])
+            v_new = to_f64(opt.v[0])
+        } else {
+            // Torch's zero-momentum path does not maintain a velocity buffer.
+            if beta1 <= 0.0f32 { fail .InvalidInput }
+            let opt = torch.SGD.with_momentum(rate, beta1)
+            opt.prepare(tape, [p])
+            opt.velocity[0] = move m
+            opt.step(mut tape, [p])
+            m_new = to_f64(opt.velocity[0])
+            v_new = Vec.filled(w.len(), 0.0f64)
+        }
+        mlcheck.OptimizerSnapshot { parameters: to_f64(tape.value_of(p)), state: mlcheck.OptimizerState { step: state.step + 1, m: move m_new, v: move v_new } }
+    }
+}
+
+test "bloodTorch actual optimizer state transitions" {
+    let t = mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 }
+    let c = mlcheck.OptimizerConfig { kind: .Adam, rate: 0.025, beta1: 0.9, beta2: 0.999, epsilon: 0.00000001 }
+    let s = mlcheck.zero_state(9)?
+    let w: Vec<f64> = [0.1, -0.2, 0.3, -0.4, 0.5, 0.6, -0.7, 0.8, 0.9]
+    let g: Vec<f64> = [-0.2, 0.3, -0.4, 0.5, -0.6, 0.7, 0.8, -0.9, 1.0]
+    provide { TorchOptimizer } {
+        for _ in 0..10 {
+            let report = mlcheck.check_optimizer(c, w, g, s, t)?
+            assert report.stage == .Complete
+            let actual = mlcheck.Optimizer.advance(c, w, g, s)?
+            w = move actual.parameters
+            s = move actual.state
+        }
+    }
+    let m = mlcheck.OptimizerConfig { kind: .Momentum, rate: 0.1, beta1: 0.9, beta2: 0.0, epsilon: 0.0 }
+    let initial = mlcheck.zero_state(9)?
+    provide { TorchOptimizer } {
+        assert mlcheck.check_optimizer(m, w, g, initial, t)?.stage == .Complete
+        let actual = mlcheck.Optimizer.advance(m, w, g, initial)?
+        assert mlcheck.check_optimizer(m, actual.parameters, g, actual.state, t)?.stage == .Complete
+    }
+}
+
+test "bloodTorch exact same-backend repeatability" {
+    let b = mlcheck.Batch { rows: 3, features: 2, x: [1.0, -2.0, 0.5, 1.0, -1.0, 2.0], y: [3.0, -1.0, 2.0] }
+    provide { TorchTrainer } {
+        let r = mlcheck.check_repeatability(b, [0.3, -0.5, 0.1], 0.025, 5, mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 }, mlcheck.Tolerance { abs: 0.0, rel: 0.0 })?
+        assert r.stage == .Complete
+    }
+}
+
+/// Characterization test pinned to BloodTorch's current revision. This passes
+/// when the checker detects the known divergence, not when Torch is conformant.
+test "bloodTorch known cross entropy cancellation detected" {
+    let a = mlcheck.Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
+    provide { TorchKernel } {
+        let r = mlcheck.check_cross_entropy(a, [0], mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 })?
+        assert r.verdict == .ValueMismatch
+        assert r.actual == 0.0
+        assert (r.expected - 0.6931471805599453).abs() < 0.000000001
+    }
+    // Direct upstream API, bypasses MLCheck's adapter and confirms its source.
+    let probs = Vec.filled(2, 0.0f32)
+    let raw = torch.cross_entropy_f32([16777216.0f32, 16777216.0f32], [0u64], mut probs, 1, 2) catch { _ => fail mlcheck.Error.BackendFailure }
+    assert raw == 0.0f32
+    assert probs[0] == 0.5f32 && probs[1] == 0.5f32
+}
+
+test "torch matrix kernel tile boundary campaign" {
+    let tol = mlcheck.Tolerance { abs: 0.0, rel: 0.0 }
+    provide { TorchKernel } {
+        // Integer-valued operands and small products are exactly representable
+        // in FP32. These sizes exercise SIMD and tile tails without rounding ambiguity.
+        for dim in [1u64, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+            let av: Vec<f64> = []
+            let bv: Vec<f64> = []
+            for i in 0..3 * dim { av.push((i % 5).to_f64() - 2.0) }
+            for i in 0..dim * 17 { bv.push((i % 7).to_f64() - 3.0) }
+            let a = mlcheck.Matrix { rows: 3, cols: dim, data: move av }
+            let b = mlcheck.Matrix { rows: dim, cols: 17, data: move bv }
+            assert mlcheck.check_matmul(a, b, tol)?.verdict == .Match
+        }
+    }
+}

@@ -1,0 +1,1 @@
+Package { name: "mlcheck_torch", caps: [.Scheduler], deps: [Dep { name: "mlcheck" }, Dep { name: "torch", caps: [.Scheduler] }] }

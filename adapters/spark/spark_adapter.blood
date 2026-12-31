@@ -1,0 +1,177 @@
+namespace mlcheck_spark
+
+pub layer SparkTrainer: mlcheck.Trainer {
+    fn step(batch: mlcheck.Batch, w: [f64], rate: f64) -> mlcheck.Snapshot fails { mlcheck.Error } {
+        mlcheck.valid_batch(batch, w, rate)?
+        let pool = bloodspark.pool_new()
+        let tape = bloodspark.tape_new()
+        let input = bloodspark.from_slice_f64(mut pool, [batch.rows, batch.features], batch.x) catch { _ => fail mlcheck.Error.BackendFailure }
+        let weights = bloodspark.from_slice_f64(mut pool, [batch.features, 1], w[0..batch.features]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let bias = bloodspark.from_slice_f64(mut pool, [1], [w[batch.features]]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let target = bloodspark.from_slice_f64(mut pool, [batch.rows, 1], batch.y) catch { _ => fail mlcheck.Error.BackendFailure }
+        let xv = bloodspark.tape_const(mut tape, input)
+        let pv = bloodspark.tape_param(mut tape, weights)
+        let bv = bloodspark.tape_param(mut tape, bias)
+        let yv = bloodspark.tape_const(mut tape, target)
+        let product = bloodspark.var_matmul(mut pool, mut tape, xv, pv) catch { _ => fail mlcheck.Error.BackendFailure }
+        let pred = bloodspark.var_add(mut pool, mut tape, product, bv) catch { _ => fail mlcheck.Error.BackendFailure }
+        let loss_var = bloodspark.mse_loss(mut pool, mut tape, pred, yv) catch { _ => fail mlcheck.Error.BackendFailure }
+        let grads = bloodspark.tape_backward(mut pool, tape, loss_var) catch { _ => fail mlcheck.Error.BackendFailure }
+        let prediction = (bloodspark.data_f64(pool, pred.tensor) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+        let loss = (bloodspark.data_f64(pool, loss_var.tensor) catch { _ => fail mlcheck.Error.BackendFailure })[0]
+        let wg = bloodspark.grad_of(grads, pv) catch { _ => fail mlcheck.Error.BackendFailure }
+        let bg = bloodspark.grad_of(grads, bv) catch { _ => fail mlcheck.Error.BackendFailure }
+        let grad = (bloodspark.data_f64(pool, wg) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+        grad.push((bloodspark.data_f64(pool, bg) catch { _ => fail mlcheck.Error.BackendFailure })[0])
+        let opt = bloodspark.sgd_new(bloodspark.sgd_default(rate))
+        bloodspark.sgd_add_param(mut pool, mut opt, weights) catch { _ => fail mlcheck.Error.BackendFailure }
+        bloodspark.sgd_add_param(mut pool, mut opt, bias) catch { _ => fail mlcheck.Error.BackendFailure }
+        let updated = bloodspark.sgd_step_tape(mut pool, mut opt, tape, grads) catch { _ => fail mlcheck.Error.BackendFailure }
+        if updated != 2 { fail .BackendFailure }
+        let next = (bloodspark.data_f64(pool, weights) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+        next.push((bloodspark.data_f64(pool, bias) catch { _ => fail mlcheck.Error.BackendFailure })[0])
+        mlcheck.Snapshot { prediction: move prediction, loss, grad: move grad, next: move next }
+    }
+}
+
+test "BloodSpark actual forward backward and SGD" {
+    let b = mlcheck.Batch { rows: 3, features: 2, x: [1.0, -2.0, 0.5, 1.0, -1.0, 2.0], y: [3.0, -1.0, 2.0] }
+    provide { SparkTrainer } {
+        let r = mlcheck.check_step(b, [0.3, -0.5, 0.1], 0.025, mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 })?
+        assert r.stage == .Complete
+    }
+}
+
+@tag("seeded")
+test "BloodSpark seeded training" (seed: u64, mut t: std.Tape) {
+    let rows = t.pick(7) + 1
+    let cols = t.pick(9) + 1
+    let input: Vec<f64> = []
+    let target: Vec<f64> = []
+    let weights: Vec<f64> = []
+    for _ in 0..rows * cols { input.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..rows { target.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..cols + 1 { weights.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    let b = mlcheck.Batch { rows, features: cols, x: move input, y: move target }
+    provide { SparkTrainer } {
+        let r = mlcheck.check_step(b, weights, 0.01, mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 })?
+        assert r.stage == .Complete
+    }
+}
+
+priv fn matrix_from(pool: bloodspark.storage.StoragePool, t: bloodspark.tensor.Tensor) -> mlcheck.Matrix fails { mlcheck.Error } {
+    if t.layout.rank != 2 { fail .BackendFailure }
+    let data = (bloodspark.data_f64(pool, t) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+    mlcheck.Matrix { rows: t.layout.shape[0], cols: t.layout.shape[1], data: move data }
+}
+
+pub layer SparkKernel: mlcheck.Kernel {
+    fn matmul(a: mlcheck.Matrix, b: mlcheck.Matrix) -> mlcheck.Matrix fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        mlcheck.validate_matrix(b)?
+        if a.cols != b.rows { fail .InvalidShape }
+        let pool = bloodspark.pool_new()
+        let x = bloodspark.from_slice_f64(mut pool, [a.rows, a.cols], a.data) catch { _ => fail mlcheck.Error.BackendFailure }
+        let y = bloodspark.from_slice_f64(mut pool, [b.rows, b.cols], b.data) catch { _ => fail mlcheck.Error.BackendFailure }
+        let r = bloodspark.matmul(mut pool, x, y) catch { _ => fail mlcheck.Error.BackendFailure }
+        matrix_from(pool, r)?
+    }
+    fn row_add(a: mlcheck.Matrix, row: [f64]) -> mlcheck.Matrix fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        if row.len() != a.cols { fail .InvalidShape }
+        let pool = bloodspark.pool_new()
+        let x = bloodspark.from_slice_f64(mut pool, [a.rows, a.cols], a.data) catch { _ => fail mlcheck.Error.BackendFailure }
+        let y = bloodspark.from_slice_f64(mut pool, [a.cols], row) catch { _ => fail mlcheck.Error.BackendFailure }
+        let r = bloodspark.add(mut pool, x, y) catch { _ => fail mlcheck.Error.BackendFailure }
+        matrix_from(pool, r)?
+    }
+    fn row_sum(a: mlcheck.Matrix) -> Vec<f64> fails { mlcheck.Error } {
+        mlcheck.validate_matrix(a)?
+        let pool = bloodspark.pool_new()
+        let x = bloodspark.from_slice_f64(mut pool, [a.rows, a.cols], a.data) catch { _ => fail mlcheck.Error.BackendFailure }
+        let r = bloodspark.sum_axis(mut pool, x, 1, false) catch { _ => fail mlcheck.Error.BackendFailure }
+        (bloodspark.data_f64(pool, r) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+    }
+    fn cross_entropy(logits: mlcheck.Matrix, labels: [u64]) -> f64 fails { mlcheck.Error } {
+        mlcheck.validate_matrix(logits)?
+        if labels.len() != logits.rows { fail .InvalidShape }
+        for label in labels { if label >= logits.cols { fail .InvalidInput } }
+        let pool = bloodspark.pool_new()
+        let tape = bloodspark.tape_new()
+        let x = bloodspark.from_slice_f64(mut pool, [logits.rows, logits.cols], logits.data) catch { _ => fail mlcheck.Error.BackendFailure }
+        let v = bloodspark.tape_const(mut tape, x)
+        let r = bloodspark.cross_entropy_indices(mut pool, mut tape, v, labels) catch { _ => fail mlcheck.Error.BackendFailure }
+        (bloodspark.data_f64(pool, r.tensor) catch { _ => fail mlcheck.Error.BackendFailure })[0]
+    }
+}
+test "BloodSpark kernel contracts" {
+    let a = mlcheck.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 3.0, -4.0, 5.0, -6.0] }
+    let b = mlcheck.Matrix { rows: 3, cols: 2, data: [7.0, 8.0, 9.0, -10.0, 11.0, 12.0] }
+    let logits = mlcheck.Matrix { rows: 2, cols: 3, data: [1001.0, 1002.0, 1003.0, -1003.0, -1001.0, -1002.0] }
+    let t = mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 }
+    provide { SparkKernel } {
+        assert mlcheck.check_matmul(a, b, t)?.verdict == .Match
+        assert mlcheck.check_row_add(a, [10.0, 20.0, 30.0], t)?.verdict == .Match
+        assert mlcheck.check_row_sum(a, t)?.verdict == .Match
+        assert mlcheck.check_cross_entropy(logits, [2, 1], t)?.verdict == .Match
+    }
+}
+
+priv layer SparkCrossEntropy: mlcheck.Objective {
+    fn loss(w: [f64]) -> f64 fails { mlcheck.Error } {
+        if w.len() != 6 { fail .InvalidShape }
+        let logits = mlcheck.Matrix { rows: 2, cols: 3, data: w.to_vec() }
+        // Independent scalar oracle supplies the loss for numerical differentiation.
+        mlcheck.cross_entropy_reference(logits, [1, 2])?
+    }
+    fn gradient(w: [f64]) -> Vec<f64> fails { mlcheck.Error } {
+        if w.len() != 6 { fail .InvalidShape }
+        let pool = bloodspark.pool_new()
+        let tape = bloodspark.tape_new()
+        let x = bloodspark.from_slice_f64(mut pool, [2, 3], w) catch { _ => fail mlcheck.Error.BackendFailure }
+        let v = bloodspark.tape_param(mut tape, x)
+        let r = bloodspark.cross_entropy_indices(mut pool, mut tape, v, [1, 2]) catch { _ => fail mlcheck.Error.BackendFailure }
+        let grads = bloodspark.tape_backward(mut pool, tape, r) catch { _ => fail mlcheck.Error.BackendFailure }
+        let grad = bloodspark.grad_of(grads, v) catch { _ => fail mlcheck.Error.BackendFailure }
+        (bloodspark.data_f64(pool, grad) catch { _ => fail mlcheck.Error.BackendFailure }).to_vec()
+    }
+}
+test "BloodSpark autograd cross entropy independently differentiated" {
+    provide { SparkCrossEntropy } {
+        let r = mlcheck.gradcheck([1.0, -2.0, 0.3, 0.1, 1.5, -0.2], 0.00001, mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 })?
+        assert r.verdict == .Match
+    }
+}
+
+test "BloodSpark exact same-backend repeatability" {
+    let b = mlcheck.Batch { rows: 3, features: 2, x: [1.0, -2.0, 0.5, 1.0, -1.0, 2.0], y: [3.0, -1.0, 2.0] }
+    provide { SparkTrainer } {
+        let r = mlcheck.check_repeatability(b, [0.3, -0.5, 0.1], 0.025, 5, mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 }, mlcheck.Tolerance { abs: 0.0, rel: 0.0 })?
+        assert r.stage == .Complete
+    }
+}
+
+test "BloodSpark large common logit shift remains stable" {
+    let a = mlcheck.Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
+    provide { SparkKernel } {
+        let r = mlcheck.check_cross_entropy(a, [0], mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 })?
+        assert r.verdict == .Match
+    }
+}
+
+test "spark matrix kernel tile boundary campaign" {
+    let tol = mlcheck.Tolerance { abs: 0.0, rel: 0.0 }
+    provide { SparkKernel } {
+        // Integer-valued operands and small products are exactly representable
+        // in FP32. These sizes exercise SIMD and tile tails without rounding ambiguity.
+        for dim in [1u64, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+            let av: Vec<f64> = []
+            let bv: Vec<f64> = []
+            for i in 0..3 * dim { av.push((i % 5).to_f64() - 2.0) }
+            for i in 0..dim * 17 { bv.push((i % 7).to_f64() - 3.0) }
+            let a = mlcheck.Matrix { rows: 3, cols: dim, data: move av }
+            let b = mlcheck.Matrix { rows: dim, cols: 17, data: move bv }
+            assert mlcheck.check_matmul(a, b, tol)?.verdict == .Match
+        }
+    }
+}

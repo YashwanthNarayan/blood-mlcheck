@@ -1,0 +1,56 @@
+name: MLCheck validation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validation:
+    name: ${{ matrix.os }} / ${{ matrix.engine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        engine: [vm, native]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install pinned Blood toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              target=linux-x86_64
+              digest=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b ;;
+            Darwin-arm64)
+              target=macos-arm64
+              digest=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1 ;;
+            *)
+              echo "Unsupported runner architecture" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/blood-0.0.28-$target.tar.gz"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-$target.tar.gz" -o "$archive"
+          python3 - "$archive" "$digest" <<'PY'
+          import hashlib, sys
+          with open(sys.argv[1], "rb") as f:
+              actual = hashlib.file_digest(f, "sha256").hexdigest()
+          if actual != sys.argv[2]:
+              raise SystemExit("Blood release SHA256 mismatch")
+          PY
+          mkdir -p "$RUNNER_TEMP/blood-0.0.28"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood-0.0.28"
+          echo "BLOOD_BIN=$RUNNER_TEMP/blood-0.0.28/blood" >> "$GITHUB_ENV"
+      - name: Core validation
+        shell: bash
+        run: bash validate.sh core "${{ matrix.engine }}"
+      - name: Pinned framework validation
+        shell: bash
+        env:
+          MLCHECK_SEEDS: "1024"
+        run: bash validate.sh integration "${{ matrix.engine }}"

@@ -1,0 +1,126 @@
+namespace mlcheck
+
+/// Canonical dense row-major matrix. v0.2 is deliberately limited to rank two.
+pub struct Matrix {
+    pub rows: u64,
+    pub cols: u64,
+    pub data: Vec<f64>,
+}
+
+pub fn validate_matrix(a: Matrix) fails { Error } {
+    if a.rows == 0 || a.cols == 0 || a.data.len() / a.cols != a.rows ||
+        a.data.len() % a.cols != 0 { fail .InvalidShape }
+    for v in a.data { if !v.is_finite() { fail .InvalidInput } }
+}
+
+priv fn checked_size(rows: u64, cols: u64) -> u64 fails { Error } {
+    if rows == 0 || cols == 0 || rows > std.u64.MAX / cols { fail .InvalidShape }
+    rows * cols
+}
+
+pub fn matmul_reference(a: Matrix, b: Matrix) -> Matrix fails { Error } {
+    validate_matrix(a)?
+    validate_matrix(b)?
+    if a.cols != b.rows { fail .InvalidShape }
+    let size = checked_size(a.rows, b.cols)?
+    let data = Vec.with_capacity<f64>(size)
+    for i in 0..a.rows {
+        for j in 0..b.cols {
+            let sum: f64 = 0.0
+            for k in 0..a.cols { sum += a.data[i * a.cols + k] * b.data[k * b.cols + j] }
+            if !sum.is_finite() { fail .InvalidNumerics }
+            data.push(sum)
+        }
+    }
+    Matrix { rows: a.rows, cols: b.cols, data: move data }
+}
+
+/// Matrix plus row broadcast; the vector length must equal the column count.
+pub fn row_add_reference(a: Matrix, row: [f64]) -> Matrix fails { Error } {
+    validate_matrix(a)?
+    if row.len() != a.cols { fail .InvalidShape }
+    for v in row { if !v.is_finite() { fail .InvalidInput } }
+    let data: Vec<f64> = []
+    for i in 0..a.data.len() {
+        let v = a.data[i] + row[i % a.cols]
+        if !v.is_finite() { fail .InvalidNumerics }
+        data.push(v)
+    }
+    Matrix { rows: a.rows, cols: a.cols, data: move data }
+}
+
+pub fn row_sum_reference(a: Matrix) -> Vec<f64> fails { Error } {
+    validate_matrix(a)?
+    let data: Vec<f64> = []
+    for i in 0..a.rows {
+        let sum: f64 = 0.0
+        for j in 0..a.cols { sum += a.data[i * a.cols + j] }
+        if !sum.is_finite() { fail .InvalidNumerics }
+        data.push(sum)
+    }
+    move data
+}
+
+/// Mean categorical cross entropy on logits, with one integer label per row.
+/// Computes log(sum(exp(z-max))) - (z_label-max), avoiding large exp arguments.
+pub fn cross_entropy_reference(logits: Matrix, labels: [u64]) -> f64 fails { Error } {
+    validate_matrix(logits)?
+    if labels.len() != logits.rows { fail .InvalidShape }
+    let mean: f64 = 0.0
+    let n = logits.rows.to_f64()
+    for i in 0..logits.rows {
+        if labels[i] >= logits.cols { fail .InvalidInput }
+        let base = i * logits.cols
+        let maximum = logits.data[base]
+        for j in 0..logits.cols { maximum = std.num.max<f64>(maximum, logits.data[base + j]) }
+        let z: f64 = 0.0
+        for j in 0..logits.cols { z += std.f64.exp(logits.data[base + j] - maximum) }
+        let shifted = logits.data[base + labels[i]] - maximum
+        let row_loss = std.f64.ln(z) - shifted
+        if !row_loss.is_finite() { fail .InvalidNumerics }
+        // Scale before summing: the mean can be finite even when the raw sum overflows.
+        mean += row_loss / n
+    }
+    if !mean.is_finite() { fail .InvalidNumerics }
+    mean
+}
+
+pub service Kernel {
+    fn matmul(a: Matrix, b: Matrix) -> Matrix fails { Error }
+    fn row_add(a: Matrix, row: [f64]) -> Matrix fails { Error }
+    fn row_sum(a: Matrix) -> Vec<f64> fails { Error }
+    fn cross_entropy(logits: Matrix, labels: [u64]) -> f64 fails { Error }
+}
+
+pub fn compare_matrix(expected: Matrix, actual: Matrix, t: Tolerance) -> Comparison fails { Error } {
+    validate_tolerance(t)?
+    if expected.rows != actual.rows || expected.cols != actual.cols {
+        return Comparison { verdict: .ShapeMismatch, index: 0, expected: 0.0, actual: 0.0, count: 0 }
+    }
+    compare(expected.data, actual.data, t)?
+}
+
+pub fn check_matmul(a: Matrix, b: Matrix, t: Tolerance) -> Comparison needs { Kernel } fails { Error } {
+    validate_tolerance(t)?
+    let e = matmul_reference(a, b)?
+    let v = Kernel.matmul(a, b)?
+    compare_matrix(e, v, t)?
+}
+pub fn check_row_add(a: Matrix, row: [f64], t: Tolerance) -> Comparison needs { Kernel } fails { Error } {
+    validate_tolerance(t)?
+    let e = row_add_reference(a, row)?
+    let v = Kernel.row_add(a, row)?
+    compare_matrix(e, v, t)?
+}
+pub fn check_row_sum(a: Matrix, t: Tolerance) -> Comparison needs { Kernel } fails { Error } {
+    validate_tolerance(t)?
+    let e = row_sum_reference(a)?
+    let v = Kernel.row_sum(a)?
+    compare(e, v, t)?
+}
+pub fn check_cross_entropy(a: Matrix, labels: [u64], t: Tolerance) -> Comparison needs { Kernel } fails { Error } {
+    validate_tolerance(t)?
+    let e = cross_entropy_reference(a, labels)?
+    let v = Kernel.cross_entropy(a, labels)?
+    compare([e], [v], t)?
+}

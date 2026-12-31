@@ -1,0 +1,102 @@
+namespace mlcheck
+
+@derive(Copy, Eq, Show)
+pub enum OptimizerKind { Momentum, Adam }
+
+/// Momentum uses beta1 as velocity decay, ignoring beta2 and epsilon.
+/// Adam uses bias-corrected first and second moments, no weight decay.
+@derive(Copy)
+pub struct OptimizerConfig {
+    pub kind: OptimizerKind,
+    pub rate: f64,
+    pub beta1: f64,
+    pub beta2: f64,
+    pub epsilon: f64,
+}
+
+pub struct OptimizerState {
+    pub step: u64,
+    pub m: Vec<f64>,
+    pub v: Vec<f64>,
+}
+
+pub struct OptimizerSnapshot {
+    pub parameters: Vec<f64>,
+    pub state: OptimizerState,
+}
+
+pub fn zero_state(n: u64) -> OptimizerState fails { Error } {
+    if n == 0 { fail .InvalidShape }
+    OptimizerState { step: 0, m: Vec.filled(n, 0.0f64), v: Vec.filled(n, 0.0f64) }
+}
+
+pub fn validate_optimizer(config: OptimizerConfig, w: [f64], g: [f64], state: OptimizerState) fails { Error } {
+    if w.len() == 0 || g.len() != w.len() || state.m.len() != w.len() || state.v.len() != w.len() { fail .InvalidShape }
+    if !config.rate.is_finite() || config.rate <= 0.0 ||
+        !config.beta1.is_finite() || config.beta1 < 0.0 || config.beta1 >= 1.0 ||
+        state.step >= 9007199254740991 { fail .InvalidInput }
+    if config.kind == .Adam && (!config.beta2.is_finite() || config.beta2 < 0.0 ||
+        config.beta2 >= 1.0 || !config.epsilon.is_finite() || config.epsilon <= 0.0) { fail .InvalidInput }
+    for i in 0..w.len() {
+        if !w[i].is_finite() || !g[i].is_finite() || !state.m[i].is_finite() ||
+            !state.v[i].is_finite() || state.v[i] < 0.0 { fail .InvalidInput }
+        if state.step == 0 && (state.m[i] != 0.0 || state.v[i] != 0.0) { fail .InvalidInput }
+        if config.kind == .Momentum && state.v[i] != 0.0 { fail .InvalidInput }
+    }
+}
+
+/// Pure state transition, suitable for testing optimizer math and resume parity.
+pub fn optimizer_reference(c: OptimizerConfig, w: [f64], g: [f64], state: OptimizerState) -> OptimizerSnapshot fails { Error } {
+    validate_optimizer(c, w, g, state)?
+    let step = state.step + 1
+    let m: Vec<f64> = []
+    let v: Vec<f64> = []
+    let next: Vec<f64> = []
+    for i in 0..w.len() {
+        let first = c.beta1 * state.m[i] + g[i]
+        let second: f64 = 0.0
+        let update = first
+        if c.kind == .Adam {
+            first = c.beta1 * state.m[i] + (1.0 - c.beta1) * g[i]
+            second = c.beta2 * state.v[i] + (1.0 - c.beta2) * g[i] * g[i]
+            let corr1 = if c.beta1 == 0.0 { 1.0 } else { -std.f64.expm1(step.to_f64() * std.f64.ln(c.beta1)) }
+            let corr2 = if c.beta2 == 0.0 { 1.0 } else { -std.f64.expm1(step.to_f64() * std.f64.ln(c.beta2)) }
+            update = (first / corr1) / (std.f64.sqrt(second / corr2) + c.epsilon)
+        }
+        let parameter = w[i] - c.rate * update
+        if !first.is_finite() || !second.is_finite() || !update.is_finite() || !parameter.is_finite() { fail .InvalidNumerics }
+        m.push(first)
+        v.push(second)
+        next.push(parameter)
+    }
+    OptimizerSnapshot { parameters: move next, state: OptimizerState { step, m: move m, v: move v } }
+}
+
+pub service Optimizer {
+    fn advance(c: OptimizerConfig, w: [f64], g: [f64], state: OptimizerState) -> OptimizerSnapshot fails { Error }
+}
+
+@derive(Copy, Eq, Show)
+pub enum OptimizerStage { Counter, FirstMoment, SecondMoment, Parameters, Complete }
+
+@derive(Copy)
+pub struct OptimizerReport {
+    pub stage: OptimizerStage,
+    pub comparison: Comparison,
+}
+
+pub fn check_optimizer(c: OptimizerConfig, w: [f64], g: [f64], state: OptimizerState, t: Tolerance) -> OptimizerReport needs { Optimizer } fails { Error } {
+    validate_tolerance(t)?
+    let e = optimizer_reference(c, w, g, state)?
+    let a = Optimizer.advance(c, w, g, state)?
+    if e.state.step != a.state.step {
+        return OptimizerReport { stage: .Counter, comparison: Comparison { verdict: .ValueMismatch, index: 0, count: 1, expected: e.state.step.to_f64(), actual: a.state.step.to_f64() } }
+    }
+    let m = compare(e.state.m, a.state.m, t)?
+    if m.verdict != .Match { return OptimizerReport { stage: .FirstMoment, comparison: m } }
+    let v = compare(e.state.v, a.state.v, t)?
+    if v.verdict != .Match { return OptimizerReport { stage: .SecondMoment, comparison: v } }
+    let p = compare(e.parameters, a.parameters, t)?
+    if p.verdict != .Match { return OptimizerReport { stage: .Parameters, comparison: p } }
+    OptimizerReport { stage: .Complete, comparison: p }
+}

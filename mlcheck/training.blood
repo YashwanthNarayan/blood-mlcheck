@@ -1,0 +1,106 @@
+namespace mlcheck
+
+/// Row-major dense linear regression fixture; last parameter is the bias.
+pub struct Batch {
+    pub rows: u64,
+    pub features: u64,
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+}
+
+pub struct Snapshot {
+    pub prediction: Vec<f64>,
+    pub loss: f64,
+    pub grad: Vec<f64>,
+    pub next: Vec<f64>,
+}
+
+/// Candidate adapter for one explicitly specified mean-MSE SGD step.
+/// No optimizer state, RNG or hidden side effects are part of this v0.1 contract.
+pub service Trainer {
+    fn step(batch: Batch, w: [f64], rate: f64) -> Snapshot fails { Error }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Stage {
+    Prediction,
+    Loss,
+    Gradient,
+    Update,
+    Complete,
+}
+
+@derive(Copy)
+pub struct StepReport {
+    pub stage: Stage,
+    pub comparison: Comparison,
+}
+
+pub fn valid_batch(b: Batch, w: [f64], rate: f64) fails { Error } {
+    if b.rows == 0 || b.features == 0 || w.len() == 0 { fail .InvalidShape }
+    // Division-based shape check avoids multiplication overflow on untrusted dimensions.
+    if b.y.len() != b.rows || b.features != w.len() - 1 ||
+        b.x.len() / b.features != b.rows || b.x.len() % b.features != 0 {
+        fail .InvalidShape
+    }
+    if !rate.is_finite() || rate <= 0.0 { fail .InvalidInput }
+    for v in b.x { if !v.is_finite() { fail .InvalidInput } }
+    for v in b.y { if !v.is_finite() { fail .InvalidInput } }
+    for v in w { if !v.is_finite() { fail .InvalidInput } }
+}
+
+/// Independent scalar baseline; intentionally prioritizes clarity over speed.
+/// Loss = sum((pred-y)^2)/rows; gradient = 2 X^T (pred-y)/rows.
+pub fn reference_step(b: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+    valid_batch(b, w, rate)?
+    let prediction: Vec<f64> = []
+    let grad = Vec.filled(w.len(), 0.0f64)
+    let loss: f64 = 0.0
+    for i in 0..b.rows {
+        let p = w[b.features]
+        for j in 0..b.features { p += b.x[i * b.features + j] * w[j] }
+        let residual = p - b.y[i]
+        prediction.push(p)
+        loss += residual * residual
+        for j in 0..b.features { grad[j] += 2.0 * residual * b.x[i * b.features + j] }
+        grad[b.features] += 2.0 * residual
+    }
+    let n = b.rows.to_f64()
+    loss /= n
+    let next: Vec<f64> = []
+    for j in 0..w.len() {
+        grad[j] /= n
+        let value = w[j] - rate * grad[j]
+        if !grad[j].is_finite() || !value.is_finite() { fail .InvalidNumerics }
+        next.push(value)
+    }
+    if !loss.is_finite() { fail .InvalidNumerics }
+    Snapshot { prediction: move prediction, loss, grad: move grad, next: move next }
+}
+
+pub layer Reference: Trainer {
+    fn step(batch: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        reference_step(batch, w, rate)?
+    }
+}
+
+/// Walk the trace in causal order and return its first divergence.
+pub fn check_step(b: Batch, w: [f64], rate: f64, t: Tolerance) -> StepReport needs { Trainer } fails { Error } {
+    validate_tolerance(t)?
+    let expected = reference_step(b, w, rate)?
+    let actual = Trainer.step(b, w, rate)?
+    compare_snapshots(expected, actual, t)?
+}
+
+/// Compare identical-stage snapshots, independent of the execution device.
+pub fn compare_snapshots(expected: Snapshot, actual: Snapshot, t: Tolerance) -> StepReport fails { Error } {
+    let prediction = compare(expected.prediction, actual.prediction, t)?
+    if prediction.verdict != .Match { return StepReport { stage: .Prediction, comparison: prediction } }
+    let loss = compare([expected.loss], [actual.loss], t)?
+    if loss.verdict != .Match { return StepReport { stage: .Loss, comparison: loss } }
+    let gradient = compare(expected.grad, actual.grad, t)?
+    if gradient.verdict != .Match { return StepReport { stage: .Gradient, comparison: gradient } }
+    let update = compare(expected.next, actual.next, t)?
+    if update.verdict != .Match { return StepReport { stage: .Update, comparison: update } }
+    StepReport { stage: .Complete, comparison: update }
+}

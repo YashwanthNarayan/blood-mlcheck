@@ -1,0 +1,67 @@
+namespace mlcheck
+
+/// A rejection means the requested comparison could not be performed.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidTolerance,
+    InvalidInput,
+    InvalidShape,
+    InvalidNumerics,
+    BackendFailure,
+}
+
+/// Absolute and relative tolerances are explicit rather than backend defaults.
+@derive(Copy)
+pub struct Tolerance {
+    pub abs: f64,
+    pub rel: f64,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Match,
+    ShapeMismatch,
+    NonFinite,
+    ValueMismatch,
+}
+
+@derive(Copy)
+pub struct Comparison {
+    pub verdict: Verdict,
+    pub index: u64,
+    pub expected: f64,
+    pub actual: f64,
+    pub count: u64,
+}
+
+pub fn validate_tolerance(t: Tolerance) fails { Error } {
+    if !t.abs.is_finite() || !t.rel.is_finite() { fail .InvalidTolerance }
+    if t.abs < 0.0 || t.rel < 0.0 || t.rel >= 1.0 { fail .InvalidTolerance }
+}
+
+priv fn near(expected: f64, actual: f64, t: Tolerance) -> bool {
+    let scale = std.num.max<f64>(expected.abs(), actual.abs())
+    if scale <= 1.0 { return (actual - expected).abs() <= t.abs + t.rel * scale }
+    // Normalize before subtraction so opposite-sign extreme values do not overflow.
+    (actual / scale - expected / scale).abs() <= t.abs / scale + t.rel
+}
+
+/// Finite-only comparisons: matching NaNs and infinities are deliberately rejected.
+/// The first failure and its index are preserved as a diagnostic witness.
+pub fn compare(expected: [f64], actual: [f64], t: Tolerance) -> Comparison fails { Error } {
+    validate_tolerance(t)?
+    if expected.len() != actual.len() {
+        return Comparison { verdict: .ShapeMismatch, index: 0, expected: 0.0, actual: 0.0, count: 0 }
+    }
+    for i in 0..expected.len() {
+        let e = expected[i]
+        let a = actual[i]
+        if !e.is_finite() || !a.is_finite() {
+            return Comparison { verdict: .NonFinite, index: i, expected: e, actual: a, count: i + 1 }
+        }
+        if !near(e, a, t) {
+            return Comparison { verdict: .ValueMismatch, index: i, expected: e, actual: a, count: i + 1 }
+        }
+    }
+    Comparison { verdict: .Match, index: 0, expected: 0.0, actual: 0.0, count: expected.len() }
+}

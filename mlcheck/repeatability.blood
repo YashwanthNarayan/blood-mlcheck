@@ -1,0 +1,32 @@
+namespace mlcheck
+
+@derive(Copy, Eq, Show)
+pub enum RepeatStage { ReferenceDivergence, RepeatDivergence, Complete }
+
+@derive(Copy)
+pub struct RepeatReport {
+    pub stage: RepeatStage,
+    pub attempt: u64,
+    pub detail: StepReport,
+}
+
+/// Check a deterministic same-input backend against the scalar reference and
+/// against its first observed trace. Separate tolerances allow valid numerical
+/// differences across implementations without conflating repeatability.
+pub fn check_repeatability(b: Batch, w: [f64], rate: f64, repeats: u64, reference_tol: Tolerance, repeat_tol: Tolerance) -> RepeatReport needs { Trainer } fails { Error } {
+    if repeats < 2 { fail .InvalidInput }
+    validate_tolerance(reference_tol)?
+    validate_tolerance(repeat_tol)?
+    let e = reference_step(b, w, rate)?
+    let first = Trainer.step(b, w, rate)?
+    let base = compare_snapshots(e, first, reference_tol)?
+    if base.stage != .Complete { return RepeatReport { stage: .ReferenceDivergence, attempt: 0, detail: base } }
+    for i in 1..repeats {
+        let current = Trainer.step(b, w, rate)?
+        let r = compare_snapshots(e, current, reference_tol)?
+        if r.stage != .Complete { return RepeatReport { stage: .ReferenceDivergence, attempt: i, detail: r } }
+        let same = compare_snapshots(first, current, repeat_tol)?
+        if same.stage != .Complete { return RepeatReport { stage: .RepeatDivergence, attempt: i, detail: same } }
+    }
+    RepeatReport { stage: .Complete, attempt: repeats - 1, detail: base }
+}

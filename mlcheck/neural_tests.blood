@@ -1,0 +1,63 @@
+namespace mlcheck
+
+// Two inputs, two tanh hidden units, one linear output; XOR with mean MSE.
+// Parameters: [W00,W01,b0,W10,W11,b1,v0,v1,c].
+priv layer TinyNetwork: Objective {
+    fn loss(w: [f64]) -> f64 fails { Error } {
+        if w.len() != 9 { fail .InvalidShape }
+        let loss: f64 = 0.0
+        for i in 0..4 {
+            let a = (i / 2).to_f64()
+            let b = (i % 2).to_f64()
+            let y = if a == b { 0.0 } else { 1.0 }
+            let h = std.f64.tanh(w[0] * a + w[1] * b + w[2])
+            let j = std.f64.tanh(w[3] * a + w[4] * b + w[5])
+            let r = w[6] * h + w[7] * j + w[8] - y
+            loss += r * r
+        }
+        loss / 4.0
+    }
+    fn gradient(w: [f64]) -> Vec<f64> fails { Error } {
+        if w.len() != 9 { fail .InvalidShape }
+        let g = Vec.filled(9, 0.0f64)
+        for i in 0..4 {
+            let a = (i / 2).to_f64()
+            let b = (i % 2).to_f64()
+            let y = if a == b { 0.0 } else { 1.0 }
+            let h = std.f64.tanh(w[0] * a + w[1] * b + w[2])
+            let j = std.f64.tanh(w[3] * a + w[4] * b + w[5])
+            let d = (w[6] * h + w[7] * j + w[8] - y) / 2.0
+            let dh = d * w[6] * (1.0 - h * h)
+            let dj = d * w[7] * (1.0 - j * j)
+            g[0] += dh * a
+            g[1] += dh * b
+            g[2] += dh
+            g[3] += dj * a
+            g[4] += dj * b
+            g[5] += dj
+            g[6] += d * h
+            g[7] += d * j
+            g[8] += d
+        }
+        move g
+    }
+}
+test "nonlinear neural network learns XOR with checked backpropagation" {
+    let w: Vec<f64> = [0.5, 0.5, -0.3, -0.4, -0.7, 0.8, 0.6, -0.5, 0.1]
+    let t = Tolerance { abs: 0.000001, rel: 0.00001 }
+    provide { TinyNetwork } {
+        assert gradcheck(w, 0.00001, t)?.verdict == .Match
+        let start = Objective.loss(w)?
+        for i in 0..500 {
+            let g = Objective.gradient(w)?
+            for j in 0..w.len() { w[j] -= 0.2 * g[j] }
+            if i % 100 == 0 {
+                assert gradcheck(w, 0.00001, t)?.verdict == .Match
+            }
+        }
+        let end = Objective.loss(w)?
+        assert gradcheck(w, 0.00001, t)?.verdict == .Match
+        assert end < 0.001
+        assert end < start / 100.0
+    }
+}

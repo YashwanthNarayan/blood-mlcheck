@@ -1,0 +1,38 @@
+namespace mlcheck
+
+/// Portable in-memory fixture words, not a framework checkpoint format.
+/// The caller chooses byte order if persisting them. The exact config is bound
+/// into the fixture so resume cannot silently change optimizer hyperparameters.
+pub fn checkpoint_words(c: OptimizerConfig, s: OptimizerSnapshot) -> Vec<u64> fails { Error } {
+    validate_optimizer(c, s.parameters, s.parameters, s.state)?
+    let kind: u64 = if c.kind == .Adam { 1 } else { 0 }
+    let words: Vec<u64> = [0x4d4c434845434b31u64, 1, kind, s.state.step, s.parameters.len(),
+        std.f64.to_bits(c.rate), std.f64.to_bits(c.beta1),
+        std.f64.to_bits(c.beta2), std.f64.to_bits(c.epsilon)]
+    for x in s.parameters { words.push(std.f64.to_bits(x)) }
+    for x in s.state.m { words.push(std.f64.to_bits(x)) }
+    for x in s.state.v { words.push(std.f64.to_bits(x)) }
+    move words
+}
+
+pub fn restore_words(c: OptimizerConfig, words: [u64]) -> OptimizerSnapshot fails { Error } {
+    if words.len() < 9 || words[0] != 0x4d4c434845434b31u64 || words[1] != 1 { fail .InvalidInput }
+    let kind: u64 = if c.kind == .Adam { 1 } else { 0 }
+    if words[2] != kind || words[5] != std.f64.to_bits(c.rate) ||
+        words[6] != std.f64.to_bits(c.beta1) || words[7] != std.f64.to_bits(c.beta2) ||
+        words[8] != std.f64.to_bits(c.epsilon) { fail .InvalidInput }
+    let n = words[4]
+    let size = words.len() - 9
+    if n == 0 || size / 3 != n || size % 3 != 0 { fail .InvalidShape }
+    let p: Vec<f64> = []
+    let m: Vec<f64> = []
+    let v: Vec<f64> = []
+    for i in 0..n {
+        p.push(std.f64.from_bits(words[9 + i]))
+        m.push(std.f64.from_bits(words[9 + n + i]))
+        v.push(std.f64.from_bits(words[9 + 2 * n + i]))
+    }
+    let state = OptimizerState { step: words[3], m: move m, v: move v }
+    validate_optimizer(c, p, p, state)?
+    OptimizerSnapshot { parameters: move p, state: move state }
+}

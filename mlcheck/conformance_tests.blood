@@ -1,0 +1,211 @@
+namespace mlcheck
+
+priv fn tolerance() -> Tolerance { Tolerance { abs: 0.000001, rel: 0.00001 } }
+
+priv fn fixture() -> Batch {
+    Batch { rows: 3, features: 1, x: [0.0, 1.0, 2.0], y: [1.0, 3.0, 5.0] }
+}
+
+priv layer Quadratic: Objective {
+    fn loss(x: [f64]) -> f64 fails { Error } {
+        x[0] * x[0] + x[0] * x[1] + 3.0 * x[1] * x[1]
+    }
+    fn gradient(x: [f64]) -> Vec<f64> fails { Error } {
+        [2.0 * x[0] + x[1], x[0] + 6.0 * x[1]]
+    }
+}
+
+priv layer WrongGradient: Objective {
+    fn loss(x: [f64]) -> f64 fails { Error } { x[0] * x[0] }
+    fn gradient(x: [f64]) -> Vec<f64> fails { Error } { [-2.0 * x[0]] }
+}
+
+// Computes residuals first and gradients by column, independently of the row-wise oracle.
+priv layer ColumnTrainer: Trainer {
+    fn step(batch: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        let predictions: Vec<f64> = []
+        let residuals: Vec<f64> = []
+        let loss: f64 = 0.0
+        for i in 0..batch.rows {
+            let p: f64 = 0.0
+            for j in 0..batch.features { p += w[j] * batch.x[i * batch.features + j] }
+            p += w[batch.features]
+            predictions.push(p)
+            let r = p - batch.y[i]
+            residuals.push(r)
+            loss += r * r
+        }
+        let grads: Vec<f64> = []
+        let next: Vec<f64> = []
+        for j in 0..w.len() {
+            let sum: f64 = 0.0
+            for i in 0..batch.rows {
+                if j == batch.features { sum += residuals[i] }
+                else { sum += residuals[i] * batch.x[i * batch.features + j] }
+            }
+            let g = sum / batch.rows.to_f64() * 2.0
+            grads.push(g)
+            next.push(w[j] - rate * g)
+        }
+        Snapshot { prediction: move predictions, loss: loss / batch.rows.to_f64(), grad: move grads, next: move next }
+    }
+}
+
+priv layer WrongUpdate: Trainer {
+    fn step(batch: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        let s = reference_step(batch, w, rate)?
+        s.next[0] = w[0] + rate * s.grad[0]
+        move s
+    }
+}
+
+priv layer WrongPrediction: Trainer {
+    fn step(batch: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        let s = reference_step(batch, w, rate)?
+        s.prediction[0] += 1.0
+        s.grad[0] += 1.0
+        move s
+    }
+}
+
+test "comparison passes within tolerance" {
+    let c = compare([1.0, 2.0], [1.0000001, 2.0], tolerance())?
+    assert c.verdict == .Match
+    assert c.count == 2
+}
+
+test "comparison identifies first wrong value" {
+    let c = compare([1.0, 2.0, 3.0], [1.0, 4.0, 8.0], tolerance())?
+    assert c.verdict == .ValueMismatch
+    assert c.index == 1
+    assert c.expected == 2.0
+    assert c.actual == 4.0
+}
+
+test "comparison rejects shape mismatch" {
+    let c = compare([1.0], [1.0, 2.0], tolerance())?
+    assert c.verdict == .ShapeMismatch
+}
+
+test "comparison rejects NaN even against itself" {
+    let nan = std.f64.from_bits(0x7ff8000000000000u64)
+    let c = compare([nan], [nan], tolerance())?
+    assert c.verdict == .NonFinite
+}
+
+test "comparison handles opposite extreme numbers" {
+    let c = compare([1.0e300], [-1.0e300], tolerance())?
+    assert c.verdict == .ValueMismatch
+}
+
+test "quadratic analytical gradient passes" {
+    provide { Quadratic } {
+        let c = gradcheck([2.0, -3.0], 0.00001, tolerance())?
+        assert c.verdict == .Match
+    }
+}
+
+test "incorrect gradient is detected" {
+    provide { WrongGradient } {
+        let c = gradcheck([2.0], 0.00001, tolerance())?
+        assert c.verdict == .ValueMismatch
+        assert c.index == 0
+    }
+}
+
+test "known mean MSE SGD trace" {
+    let b = fixture()
+    let s = reference_step(b, [0.0, 0.0], 0.1)?
+    assert compare([0.0, 0.0, 0.0], s.prediction, tolerance())?.verdict == .Match
+    assert compare([35.0 / 3.0], [s.loss], tolerance())?.verdict == .Match
+    assert compare([-26.0 / 3.0, -6.0], s.grad, tolerance())?.verdict == .Match
+    assert compare([13.0 / 15.0, 0.6], s.next, tolerance())?.verdict == .Match
+}
+
+test "independent trainer agrees with reference" {
+    let b = fixture()
+    provide { ColumnTrainer } {
+        let r = check_step(b, [2.0, 0.5], 0.1, tolerance())?
+        assert r.stage == .Complete
+    }
+}
+
+test "update sign mutation is detected" {
+    let b = fixture()
+    provide { WrongUpdate } {
+        let r = check_step(b, [0.0, 0.0], 0.1, tolerance())?
+        assert r.stage == .Update
+        assert r.comparison.index == 0
+    }
+}
+
+test "earliest divergent stage is preserved" {
+    let b = fixture()
+    provide { WrongPrediction } {
+        let r = check_step(b, [0.0, 0.0], 0.1, tolerance())?
+        assert r.stage == .Prediction
+    }
+}
+
+test "training converges on known linear function" {
+    let b = fixture()
+    let w: Vec<f64> = [0.0, 0.0]
+    for _ in 0..200 {
+        let s = reference_step(b, w, 0.1)?
+        w = move s.next
+    }
+    let s = reference_step(b, w, 0.1)?
+    assert s.loss < 0.00000001
+    assert compare([2.0, 1.0], w, tolerance())?.verdict == .Match
+}
+
+test "invalid tolerance is rejected" {
+    let result = try compare([1.0], [1.0], Tolerance { abs: -1.0, rel: 0.0 })
+    assert result is .Err(.InvalidTolerance)
+}
+
+test "invalid batch shape is rejected" {
+    let b = Batch { rows: 2, features: 2, x: [1.0, 2.0, 3.0], y: [1.0, 2.0] }
+    let result = try reference_step(b, [1.0, 2.0, 3.0], 0.1)
+    assert result is .Err(.InvalidShape)
+}
+
+test "nonfinite inputs are rejected" {
+    let b = fixture()
+    let inf = std.f64.from_bits(0x7ff0000000000000u64)
+    let result = try reference_step(b, [inf, 0.0], 0.1)
+    assert result is .Err(.InvalidInput)
+}
+
+test "zero learning rate is rejected" {
+    let b = fixture()
+    let result = try reference_step(b, [0.0, 0.0], 0.0)
+    assert result is .Err(.InvalidInput)
+}
+
+@tag("seeded")
+test "seeded independent training traces" (seed: u64, mut t: std.Tape) {
+    let rows = t.pick(7) + 1
+    let features = t.pick(5) + 1
+    let values: Vec<f64> = []
+    let target: Vec<f64> = []
+    let w: Vec<f64> = []
+    for _ in 0..rows * features { values.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..rows { target.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    for _ in 0..features + 1 { w.push(t.pick(41).to_f64() / 10.0 - 2.0) }
+    let b = Batch { rows, features, x: move values, y: move target }
+    provide { ColumnTrainer } {
+        let r = check_step(b, w, 0.01, tolerance())?
+        assert r.stage == .Complete
+    }
+}
+
+@tag("seeded")
+test "seeded analytical gradient agrees with finite differences" (seed: u64, mut t: std.Tape) {
+    let x = t.pick(201).to_f64() / 10.0 - 10.0
+    let y = t.pick(201).to_f64() / 10.0 - 10.0
+    provide { Quadratic } {
+        let r = gradcheck([x, y], 0.00001, tolerance())?
+        assert r.verdict == .Match
+    }
+}

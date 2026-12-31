@@ -1,0 +1,78 @@
+namespace mlcheck
+
+priv fn precise() -> Tolerance { Tolerance { abs: 0.000000001, rel: 0.00000001 } }
+
+test "cross entropy equal shifted logits preserves log two" {
+    let a = Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
+    let loss = cross_entropy_reference(a, [0])?
+    assert compare([0.6931471805599453], [loss], precise())?.verdict == .Match
+}
+
+test "cross entropy finite mean avoids sum overflow" {
+    let a = Matrix { rows: 2, cols: 2, data: [0.0, 1.0e308, 0.0, 1.0e308] }
+    let loss = cross_entropy_reference(a, [0, 0])?
+    assert compare([1.0e308], [loss], precise())?.verdict == .Match
+}
+
+test "opposite extreme logits reject unrepresentable row loss" {
+    let a = Matrix { rows: 1, cols: 2, data: [-1.0e308, 1.0e308] }
+    assert (try cross_entropy_reference(a, [0])) is .Err(.InvalidNumerics)
+}
+
+test "zero tolerance distinguishes neighboring floating values" {
+    let next = std.f64.from_bits(0x3ff0000000000001u64)
+    let r = compare([1.0], [next], Tolerance { abs: 0.0, rel: 0.0 })?
+    assert r.verdict == .ValueMismatch
+}
+
+test "equal infinities never pass comparison" {
+    let inf = std.f64.from_bits(0x7ff0000000000000u64)
+    assert compare([inf], [inf], precise())?.verdict == .NonFinite
+}
+
+test "nonfinite tolerance rejected" {
+    let nan = std.f64.from_bits(0x7ff8000000000000u64)
+    assert (try compare([1.0], [1.0], Tolerance { abs: nan, rel: 0.0 })) is .Err(.InvalidTolerance)
+}
+
+test "matrix product overflow is reported" {
+    let a = Matrix { rows: 1, cols: 1, data: [1.0e300] }
+    let b = Matrix { rows: 1, cols: 1, data: [1.0e300] }
+    assert (try matmul_reference(a, b)) is .Err(.InvalidNumerics)
+}
+
+test "zero matrix dimensions rejected" {
+    let a = Matrix { rows: 0, cols: 2, data: [] }
+    assert (try validate_matrix(a)) is .Err(.InvalidShape)
+}
+
+priv layer BadLoss: Trainer {
+    fn step(b: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        let s = reference_step(b, w, rate)?
+        s.loss += 10.0
+        move s
+    }
+}
+priv layer BadGradient: Trainer {
+    fn step(b: Batch, w: [f64], rate: f64) -> Snapshot fails { Error } {
+        let s = reference_step(b, w, rate)?
+        s.grad[0] = std.f64.from_bits(0x7ff8000000000000u64)
+        move s
+    }
+}
+test "mutation loss stage and exact witness" {
+    let b = Batch { rows: 1, features: 1, x: [1.0], y: [2.0] }
+    provide { BadLoss } {
+        let r = check_step(b, [0.0, 0.0], 0.1, precise())?
+        assert r.stage == .Loss
+        assert r.comparison.expected == 4.0 && r.comparison.actual == 14.0
+    }
+}
+test "mutation nonfinite gradient stage" {
+    let b = Batch { rows: 1, features: 1, x: [1.0], y: [2.0] }
+    provide { BadGradient } {
+        let r = check_step(b, [0.0, 0.0], 0.1, precise())?
+        assert r.stage == .Gradient
+        assert r.comparison.verdict == .NonFinite && r.comparison.index == 0
+    }
+}

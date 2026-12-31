@@ -53,10 +53,10 @@ No upstream third-party source files or binaries are distributed in this reposit
 - VERIFICATION.txt and CORE-VERIFICATION.txt: actual observed logs
 - UPSTREAM-PROPOSAL.md: draft (not posted)
 - HARDWARE-VALIDATION.md: next hardware acceptance gates
-- UPSTREAM-BUG-REPORT.md: unsent reproducible BloodTorch issue and proposed fix
+- UPSTREAM-BUG-REPORT.md: reproducible BloodTorch issue and proposed fix ([reported upstream](https://github.com/adeerkhan/bloodTorch/issues/1))
 - PATCH-EXPERIMENT.txt: isolated repaired-source VM results (55-test pre-boundary suite)
 - MACOS-V0.2-RESULTS.md and MACOS-V0.3-RESULTS.md: macOS validation results
-- .github/workflows/validation.yml: prepared CI matrix with pinned toolchain SHA256s (not yet run on GitHub)
+- .github/workflows/validation.yml: CI matrix with pinned toolchain SHA256s (initial hosted validation pending)
 
 Sources:
 https://github.com/gl00mt1t4n/bloodspark/tree/63490acdc23c0e99bac8cf8aa87589d7ae541046

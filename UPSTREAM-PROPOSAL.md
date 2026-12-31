@@ -20,7 +20,7 @@ Evidence from Blood v0.0.28 VM (one characterization test explicitly detects a k
 pass across four seeded roots (2,048 in the two upstream engines), check and
 project lint clean. BloodSpark FP64 and BloodTorch FP32 real training paths
 both pass the same linear regression step contract. Their kernel contracts
-pass and BloodTorch's optimizer states are checked. The v0.3.0 bundle passed 53 native macOS ARM64 test roots. GPU verification and actual upstream checkpoint formats remain unvalidated. The new adversarial fixture characterizes a real FP32 BloodTorch cross-entropy cancellation at the pinned revision, with a validated candidate repair in an isolated VM experiment. It is not yet reported or accepted upstream. No speedup is claimed.
+pass and BloodTorch's optimizer states are checked. The v0.3.0 bundle passed 53 native macOS ARM64 test roots. GPU verification and actual upstream checkpoint formats remain unvalidated. The new adversarial fixture characterizes a real FP32 BloodTorch cross-entropy cancellation at the pinned revision, with a validated candidate repair in an isolated VM experiment. It is reported at https://github.com/adeerkhan/bloodTorch/issues/1; upstream acceptance is pending. No speedup is claimed.
 
 I'd appreciate feedback on:
 - Whether this overlaps with planned pkg/ml or pkg/verify work.

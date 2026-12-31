@@ -1,5 +1,5 @@
-# Draft: BloodTorch cross-entropy cancellation with exactly equal FP32 logits
-Not posted. Confirmed by v0.3.0 characterization on native macOS.
+# BloodTorch cross-entropy cancellation with exactly equal FP32 logits
+Reported at https://github.com/adeerkhan/bloodTorch/issues/1. Confirmed by v0.3.0 characterization on native macOS.
 
 ## Environment
 BloodTorch commit: 63ac3f7127c3d1bcff22587ac282985673de2a7b.

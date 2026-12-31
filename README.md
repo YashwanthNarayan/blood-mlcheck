@@ -28,7 +28,7 @@ MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash verify-torch-fix.sh native
 
 This is an opt-in experiment; it does not change upstream or your checkout. The unpatched default validation remains the authoritative characterization.
 
-**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. Native v0.4 and actual GPU parity are pending. See V0.4-VERIFICATION.md.
+**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. **Native Apple Silicon:** 53/53 original-suite roots passed against the isolated proposed repair (Blood 0.0.28, Apple Clang 21.0.0; user-reported physical Mac). [Hosted v0.4 CI](https://github.com/YashwanthNarayan/blood-mlcheck/actions/runs/52922048512) passed all four jobs, with oracle and repair comparisons on Ubuntu only. Native macOS oracle comparisons and actual GPU parity remain pending. See V0.4-VERIFICATION.md.
 
 ## Original v0.3.0 baseline and workflows
 An experimental, engine-neutral ML conformance package in Blood. This release

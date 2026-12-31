@@ -204,21 +204,44 @@ test "bloodTorch exact same-backend repeatability" {
     }
 }
 
-/// Characterization test pinned to BloodTorch's current revision. This passes
-/// when the checker detects the known divergence, not when Torch is conformant.
+/// Characterization of the pinned upstream revision, NOT a conformance pass.
 test "bloodTorch known cross entropy cancellation detected" {
-    let a = mlcheck.Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
-    provide { TorchKernel } {
-        let r = mlcheck.check_cross_entropy(a, [0], mlcheck.Tolerance { abs: 0.00001, rel: 0.0001 })?
-        assert r.verdict == .ValueMismatch
-        assert r.actual == 0.0
-        assert (r.expected - 0.6931471805599453).abs() < 0.000000001
+    let t = mlcheck.Tolerance { abs: 0.000001, rel: 0.0 }
+    let expected = 0.6931471805599453
+    let magnitudes: Vec<f64> = [1.0, 4194304.0, 8388608.0, 16777216.0]
+    let broken: Vec<f64> = [expected, 0.5, 1.0, 0.0]
+    for i in 0..magnitudes.len() {
+        let magnitude = magnitudes[i]
+        let a = mlcheck.Matrix { rows: 1, cols: 2, data: [magnitude, magnitude] }
+        provide { TorchKernel } {
+            let r = mlcheck.check_cross_entropy(a, [0], t)?
+            if r.verdict == .ValueMismatch { assert (r.expected - expected).abs() < 0.000000001 }
+            // The ordinary case conforms; the three large cases do not.
+            if i == 0 { assert r.verdict == .Match }
+            else { assert r.verdict == .ValueMismatch }
+            let actual = mlcheck.Kernel.cross_entropy(a, [0])?
+            assert mlcheck.compare([broken[i]], [actual], t)?.verdict == .Match
+        }
+        // Bypass the adapter: probability correctness does not imply loss correctness.
+        let probs = Vec.filled(2, 0.0f32)
+        let z = magnitude.to_f32()
+        let raw = torch.cross_entropy_f32([z, z], [0u64], mut probs, 1, 2) catch { _ => fail mlcheck.Error.BackendFailure }
+        assert mlcheck.compare([broken[i]], [raw.to_f64()], t)?.verdict == .Match
+        assert probs[0] == 0.5f32 && probs[1] == 0.5f32
     }
-    // Direct upstream API, bypasses MLCheck's adapter and confirms its source.
-    let probs = Vec.filled(2, 0.0f32)
-    let raw = torch.cross_entropy_f32([16777216.0f32, 16777216.0f32], [0u64], mut probs, 1, 2) catch { _ => fail mlcheck.Error.BackendFailure }
-    assert raw == 0.0f32
-    assert probs[0] == 0.5f32 && probs[1] == 0.5f32
+}
+
+test "bloodTorch known unequal logit shift cancellation detected" {
+    let t = mlcheck.Tolerance { abs: 0.000001, rel: 0.0 }
+    let a = mlcheck.Matrix { rows: 1, cols: 3, data: [-4.0, 0.0, 4.0] }
+    let b = mlcheck.Matrix { rows: 1, cols: 3, data: [16777212.0, 16777216.0, 16777220.0] }
+    provide { TorchKernel } {
+        let base = mlcheck.Kernel.cross_entropy(a, [1])?
+        assert mlcheck.compare([4.018479302594657], [base], t)?.verdict == .Match
+        let shifted = mlcheck.Kernel.cross_entropy(b, [1])?
+        assert mlcheck.compare([base], [shifted], t)?.verdict == .ValueMismatch
+        assert shifted == 4.0
+    }
 }
 
 test "torch matrix kernel tile boundary campaign" {

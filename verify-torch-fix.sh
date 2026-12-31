@@ -45,14 +45,20 @@ replace_once(root/"torch/torch/tensor.blood",
     "total += (mx - logits[base + t]) + std.f32.ln(sum)")
 p = root/"project/adapters/torch/torch_adapter.blood"
 replace_once(p, 'test "bloodTorch known cross entropy cancellation detected"', 'test "bloodTorch candidate fix cross entropy correctness"')
-replace_once(p, "assert r.verdict == .ValueMismatch\n        assert r.actual == 0.0",
+replace_once(p, 'test "bloodTorch known unequal logit shift cancellation detected"', 'test "bloodTorch candidate fix unequal logit shift invariance"')
+replace_once(p, "let broken: Vec<f64> = [expected, 0.5, 1.0, 0.0]",
+    "let broken: Vec<f64> = [expected, expected, expected, expected]")
+replace_once(p, "if i == 0 { assert r.verdict == .Match }\n            else { assert r.verdict == .ValueMismatch }",
     "assert r.verdict == .Match")
-replace_once(p, "assert (r.expected - 0.6931471805599453).abs() < 0.000000001", "// Actual loss is asserted below by the direct upstream call.")
-replace_once(p, "assert raw == 0.0f32", "assert (raw - 0.6931471805599453f32).abs() < 0.00001f32")
+replace_once(p, "assert mlcheck.compare([base], [shifted], t)?.verdict == .ValueMismatch\n        assert shifted == 4.0",
+    "assert mlcheck.compare([base], [shifted], t)?.verdict == .Match")
 o = root/"oracle/torch_oracle_tests.blood"
 if o.exists():
-    replace_once(o, "equal_2p24 known divergence", "equal_2p24 candidate fix")
-    replace_once(o, "assert result.verdict == .ValueMismatch\n        assert actual == 0.0", "assert result.verdict == .Match")
+    for case, actual in [("equal_2p22", "0.5"), ("equal_2p23", "1.0"),
+                         ("equal_2p24", "0.0"), ("spacing_safe_2p24", "4.0")]:
+        replace_once(o, f"{case} known divergence", f"{case} candidate fix")
+        replace_once(o, f"assert result.verdict == .ValueMismatch\n        assert actual == {actual}",
+            "assert result.verdict == .Match")
 PY
 echo "EXPERIMENT: candidate BloodTorch fix applied only to temporary copy."
 MLCHECK_SPARK_SOURCE="$spark" MLCHECK_TORCH_SOURCE="$work/torch" bash "$work/project/validate.sh" integration "$engine"

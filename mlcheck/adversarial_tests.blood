@@ -3,9 +3,39 @@ namespace mlcheck
 priv fn precise() -> Tolerance { Tolerance { abs: 0.000000001, rel: 0.00000001 } }
 
 test "cross entropy equal shifted logits preserves log two" {
-    let a = Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
-    let loss = cross_entropy_reference(a, [0])?
-    assert compare([0.6931471805599453], [loss], precise())?.verdict == .Match
+    // Independent analytical reference: ln(2), not a second logsumexp implementation.
+    for magnitude in [1.0f64, 4194304.0, 8388608.0, 16777216.0] {
+        let a = Matrix { rows: 1, cols: 2, data: [magnitude, magnitude] }
+        let loss = cross_entropy_reference(a, [0])?
+        assert compare([0.6931471805599453], [loss], precise())?.verdict == .Match
+    }
+}
+
+test "cross entropy common shift preserves unequal logits" {
+    let base = Matrix { rows: 1, cols: 3, data: [-4.0, 0.0, 4.0] }
+    let expected = 4.018479302594657
+    let original = cross_entropy_reference(base, [1])?
+    assert compare([expected], [original], precise())?.verdict == .Match
+    // Multiples of four preserve the original gaps even at binary32 2^24.
+    for shift in [4194304.0f64, 8388608.0, 16777216.0] {
+        let shifted = Matrix { rows: 1, cols: 3, data: [shift - 4.0, shift, shift + 4.0] }
+        let actual = cross_entropy_reference(shifted, [1])?
+        assert compare([expected], [actual], precise())?.verdict == .Match
+        assert compare([original], [actual], precise())?.verdict == .Match
+    }
+}
+
+test "loss cancellation witnesses fail explicit absolute and relative tolerances" {
+    let expected = 0.6931471805599453
+    let absolute = Tolerance { abs: 0.000001, rel: 0.0 }
+    let relative = Tolerance { abs: 0.0, rel: 0.000001 }
+    for broken in [0.0f64, 0.5, 1.0] {
+        let report = compare([expected], [broken], absolute)?
+        assert report.verdict == .ValueMismatch
+        assert report.index == 0 && report.expected == expected && report.actual == broken
+        assert compare([expected], [broken], relative)?.verdict == .ValueMismatch
+    }
+    assert compare([expected], [0.6931472], absolute)?.verdict == .Match
 }
 
 test "cross entropy finite mean avoids sum overflow" {

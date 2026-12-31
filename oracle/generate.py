@@ -17,6 +17,17 @@ PACKAGES = {
 TOLS = {"float32": (2e-5, 2e-4), "float64": (1e-10, 1e-9)}
 SEED = 1729
 RATE = 0.03125
+# These witnesses characterize the pinned BloodTorch revision, never a passing conformance result.
+KNOWN_TORCH_LOSSES = {"equal_2p22": 0.5, "equal_2p23": 1.0, "equal_2p24": 0.0,
+                      "spacing_safe_2p24": 4.0}
+ABSOLUTE_LOSS_TOL = 1e-6
+
+def analytical_loss(name):
+    if name.startswith("equal_"):
+        return math.log(2)
+    if name.startswith("spacing_safe_"):
+        return 4 + math.log1p(math.exp(-4) + math.exp(-8))
+    return None
 
 def fixtures():
     rng = random.Random(SEED)
@@ -30,7 +41,12 @@ def logits_fixtures():
         dict(name="ordinary", rows=2, cols=3, x=[1., 2., 3., -3., -1., -2.], labels=[2,1]),
         dict(name="shifted", rows=2, cols=3, x=[1001., 1002., 1003., -1003., -1001., -1002.], labels=[2,1]),
         dict(name="saturated", rows=2, cols=3, x=[-80., 0., 80., 80., 0., -80.], labels=[0,0]),
+        dict(name="equal_1", rows=1, cols=2, x=[1., 1.], labels=[0]),
+        dict(name="equal_2p22", rows=1, cols=2, x=[4194304., 4194304.], labels=[0]),
+        dict(name="equal_2p23", rows=1, cols=2, x=[8388608., 8388608.], labels=[0]),
         dict(name="equal_2p24", rows=1, cols=2, x=[16777216., 16777216.], labels=[0]),
+        dict(name="spacing_safe_base", rows=1, cols=3, x=[-4., 0., 4.], labels=[1]),
+        dict(name="spacing_safe_2p24", rows=1, cols=3, x=[16777212., 16777216., 16777220.], labels=[1]),
     ]
 
 def matrix_fixtures():
@@ -80,7 +96,9 @@ def render(package, traces, losses, matrices=()):
             lines += ["    }"]
         lines += ["}", ""]
     for case, expected in losses:
-        known = package == "torch" and case["name"] == "equal_2p24"
+        known = package == "torch" and case["name"] in KNOWN_TORCH_LOSSES
+        loss_tol = (f"{q}Tolerance {{ abs: {number(ABSOLUTE_LOSS_TOL)}, rel: 0.0 }}"
+                    if analytical_loss(case["name"]) is not None else tol)
         suffix = " known divergence" if known else ""
         lines += [f'test "oracle PyTorch {dtype} cross entropy {case["name"]}{suffix}" {{',
                   f"    let a = {q}{matrix(case)}",
@@ -90,10 +108,10 @@ def render(package, traces, losses, matrices=()):
         ind = "        " if kernel else "    "
         call = f"{q}Kernel.cross_entropy" if kernel else "cross_entropy_reference"
         lines += [f"{ind}let actual = {call}(a, labels)?",
-                  f"{ind}let result = {q}compare([{number(expected)}], [actual], {tol})?",
+                  f"{ind}let result = {q}compare([{number(expected)}], [actual], {loss_tol})?",
                   f"{ind}assert result.verdict == .{'ValueMismatch' if known else 'Match'}"]
         if known:
-            lines += [f"{ind}assert actual == 0.0"]
+            lines += [f"{ind}assert actual == {number(KNOWN_TORCH_LOSSES[case['name']])}"]
         if kernel:
             lines += ["    }"]
         lines += ["}", ""]
@@ -139,7 +157,10 @@ def execute(torch, dtype, device):
     for c in logits_fixtures():
         x = tensor(c["x"]).reshape(c["rows"], c["cols"])
         target = torch.tensor(c["labels"], dtype=torch.long, device=device)
-        loss = torch.nn.functional.cross_entropy(x, target, reduction="mean")
+        # Subtract the row maximum in the actual input dtype before passing
+        # to independent PyTorch cross entropy. Never add the maximum back.
+        shifted = x - x.max(dim=1, keepdim=True).values
+        loss = torch.nn.functional.cross_entropy(shifted, target, reduction="mean")
         losses.append((c, loss.detach().cpu().item()))
     matrices = []
     for name, a, b in matrix_fixtures():
@@ -192,8 +213,10 @@ def main():
         torch.backends.cuda.matmul.allow_tf32 = False
     data = {d: execute(torch, getattr(torch, d), "cpu") for d in TOLS}
     for d, (_, losses, _) in data.items():
-        if abs(losses[-1][1] - math.log(2)) > TOLS[d][0]:
-            raise AssertionError(f"PyTorch {d} equal logits oracle failed analytic ln(2) check")
+        for case, loss in losses:
+            analytic = analytical_loss(case["name"])
+            if analytic is not None and abs(loss - analytic) > ABSOLUTE_LOSS_TOL:
+                raise AssertionError(f"PyTorch {d} {case['name']} failed analytical reference check")
     device_checked = []
     if args.device != "cpu":
         for d in (["float32"] if args.device == "mps" else list(TOLS)):
@@ -202,11 +225,18 @@ def main():
     args.out.mkdir(parents=True)
     for package, (_, _, _, dtype) in PACKAGES.items():
         (args.out / f"{package}_oracle_tests.blood").write_text(render(package, *data[dtype]), encoding="utf-8")
+    roots = sum(len(data[d][0]) + len(data[d][1]) + len(data[d][2])
+                for _, _, _, d in PACKAGES.values())
+    divergences = [{"package": "torch", "fixture": name, "observed_loss": value,
+                    "issue": "https://github.com/adeerkhan/bloodTorch/issues/1"}
+                   for name, value in KNOWN_TORCH_LOSSES.items()]
     report = dict(torch_version=torch.__version__, seed=SEED, reference_device="cpu",
                   parity_device=args.device, parity_dtypes=device_checked,
-                  blood_gpu_validated=False, generated_test_roots=45, known_divergences=[{"package": "torch", "fixture": "equal_2p24", "issue": "https://github.com/adeerkhan/bloodTorch/issues/1"}], fixtures=data)
+                  blood_gpu_validated=False, generated_test_roots=roots,
+                  known_divergences=divergences, fixtures=data)
     (args.out / "oracle-report.json").write_text(json.dumps(report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-    print(f"Generated 45 Blood roots (including 1 known-divergence characterization); PyTorch {torch.__version__}; optional parity: {args.device} {device_checked}")
+    print(f"Generated {roots} Blood roots (including {len(divergences)} known-divergence characterizations); PyTorch {torch.__version__}; optional parity: {args.device} {device_checked}")
+
 
 if __name__ == "__main__":
     main()

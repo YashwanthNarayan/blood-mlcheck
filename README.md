@@ -1,6 +1,12 @@
-# Blood MLCheck v0.4.0
+# Blood MLCheck v0.4.0 — regression development
 
 An independent ML conformance and numerical correctness checker for Blood. v0.4 adds a PyTorch reference harness rather than a new training framework.
+
+## Cross-entropy cancellation regression campaign
+
+Following [Blood issue #13630](https://github.com/anomalyco/blood/issues/13630) and [Ankur2606’s independent reproduction](https://github.com/anomalyco/blood/issues/13630#issuecomment-8255915004), the suite covers equal logits at 1, 2²², 2²³ and 2²⁴, plus unequal logits whose common shift preserves FP32-representable gaps. It checks loss against independent analytic values and shifted-domain PyTorch references, uses absolute tolerance 1e-6 (zero relative tolerance) for these cases, and separately verifies that the comparator detects a zero result against a nonzero reference even with relative-only tolerance. The pinned BloodTorch divergence is characterized rather than counted as conformance; the isolated repair must produce correct losses instead.
+
+See `REGRESSION-VALIDATION.md` for the results and limitations of this development branch.
 
 ## Independent PyTorch oracle (v0.4)
 
@@ -16,7 +22,7 @@ MLCHECK_ORACLE_DIR="$PWD/oracle-output" MLCHECK_SEEDS=1024 bash validate.sh inte
 MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash validate.sh integration native
 ```
 
-Use a fresh output directory for each generation. PyTorch generates CPU expected values for six chained three-step linear SGD traces, four cross-entropy fixtures and five matrix multiplication shapes per adapter (45 added test roots). The Blood core and BloodSpark are compared against FP64; BloodTorch against FP32. One added characterization test requires the known BloodTorch divergence, rather than declaring it conformant. The original test also detects the same issue.
+Use a fresh output directory for each generation. PyTorch generates CPU expected values for six chained three-step linear SGD traces, nine cross-entropy fixtures and five matrix multiplication shapes per package (60 generated test roots total). The Blood core and BloodSpark are compared against FP64; BloodTorch against FP32. Four generated characterization tests require the known pinned BloodTorch divergences rather than declaring it conformant. Reference cross entropy is computed on row-max-shifted inputs and the dedicated large-logit fixtures are independently checked against analytical values.
 
 Optional **PyTorch-only** GPU parity (not Blood GPU validation): run `python oracle/generate.py --device mps --out oracle-mps` on Apple Silicon (FP32), or `--device cuda --out oracle-cuda` on a CUDA-enabled PyTorch installation (FP32/FP64). Unavailable hardware fails explicitly; MPS fallback must be disabled. The generated Blood fixtures always use the CPU oracle.
 
@@ -28,7 +34,7 @@ MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash verify-torch-fix.sh native
 
 This is an opt-in experiment; it does not change upstream or your checkout. The unpatched default validation remains the authoritative characterization.
 
-**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. **Native Apple Silicon:** 98/98 expanded roots passed both with unmodified pinned sources (6.38 s) and with the isolated proposed repair (5.91 s); clean check and zero lint findings. The unmodified run includes known-divergence characterization; the repaired run checks correct loss. User-reported physical Mac, Blood 0.0.28 / Apple Clang 21.0.0. [Hosted v0.4 CI](https://github.com/YashwanthNarayan/blood-mlcheck/actions/runs/52922048512) passed all four jobs, with oracle and repair comparisons on Ubuntu only. PyTorch CPU-to-Metal FP32 parity passed on the physical Mac. Actual Blood GPU execution remains pending. See V0.4-VERIFICATION.md.
+**Historical v0.4.0 local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. **Native Apple Silicon:** 98/98 expanded roots passed both with unmodified pinned sources (6.38 s) and with the isolated proposed repair (5.91 s); clean check and zero lint findings. The unmodified run includes known-divergence characterization; the repaired run checks correct loss. User-reported physical Mac, Blood 0.0.28 / Apple Clang 21.0.0. [Hosted v0.4 CI](https://github.com/YashwanthNarayan/blood-mlcheck/actions/runs/52922048512) passed all four jobs, with oracle and repair comparisons on Ubuntu only. PyTorch CPU-to-Metal FP32 parity passed on the physical Mac. Actual Blood GPU execution remains pending. See V0.4-VERIFICATION.md.
 
 ## Original v0.3.0 baseline and workflows
 An experimental, engine-neutral ML conformance package in Blood. This release

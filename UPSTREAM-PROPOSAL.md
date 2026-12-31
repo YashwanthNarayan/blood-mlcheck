@@ -1,32 +1,17 @@
-# Draft — proposal for shared ML conformance contracts in Blood
+# Draft: Reusable numerical conformance contracts for ML packages
 
-Status: draft; not submitted.
+Status: prepared for maintainer review; not filed upstream. Feature request, not a compiler bug or a proposed patch. Searched official open and closed issues for ML conformance / gradient verification; related broader ML-stack issue #11765 is distinct.
 
-Would the maintainers be interested in a small standalone ML conformance package
-or integration with pkg/verify / the proposed ML package?
+## Problem
 
-The problem: community ML frameworks already implement tensors, autograd,
-optimizers and their own tests, but shared test contracts could help compare
-independent implementations as the language and GPU backends evolve. This
-project is not another training framework and does not require compiler changes.
+On Blood 0.0.28 (Linux x86_64 VM and macOS ARM64 native), ML package authors can test models and kernels within their own projects. There is not an agreed way to run the same numerical correctness checks against different training engines. A test can agree on probabilities but silently compute an incorrect loss, or produce an incorrect gradient or parameter update. This makes it difficult for users to compare results across independently maintained engines and future device backends.
 
-The prototype provides an independent scalar reference, explicit tolerance
-policy, finite-difference checks, deterministic generated test cases, forward /
-loss / gradient / update witnesses, dense matrix kernels, momentum and Adam
-state checks, and same-backend repeatability. The core has no external package
-dependencies; adapter packages are separate.
+## Proposed behavior
 
-Evidence from Blood v0.0.28 VM (one characterization test explicitly detects a known mismatch): 57 test roots pass, 4,096 seeded executions
-pass across four seeded roots (2,048 in the two upstream engines), check and
-project lint clean. BloodSpark FP64 and BloodTorch FP32 real training paths
-both pass the same linear regression step contract. Their kernel contracts
-pass and BloodTorch's optimizer states are checked. The v0.3.0 bundle passed 53 native macOS ARM64 test roots. GPU verification and actual upstream checkpoint formats remain unvalidated. The new adversarial fixture characterizes a real FP32 BloodTorch cross-entropy cancellation at the pinned revision, with a validated candidate repair in an isolated VM experiment. It is reported at https://github.com/adeerkhan/bloodTorch/issues/1; upstream acceptance is pending. No speedup is claimed.
+Provide a supported, reusable way for ML package authors to compare deterministic numerical fixtures across implementations: forward values, loss, gradients, chained optimizer updates, matrix products, and repeatability. Users should be able to select explicit precision/tolerances, distinguish an unsupported backend from a numerical mismatch, and see the earliest divergent stage and expected/actual values in test output. This should be useful even without a first-class ML training framework.
 
-I'd appreciate feedback on:
-- Whether this overlaps with planned pkg/ml or pkg/verify work.
-- Whether a small optional package or a common fixture convention is preferred.
-- Which core contracts are worth stabilizing and what adoption evidence is needed.
+## Alternatives
 
-References: Blood ML idea #11765, existing BloodSpark and BloodTorch source
-repositories, with their pinned refs in the bundle README. No external
-framework source is bundled.
+Each project can maintain its own fixtures, or use an independent numeric oracle outside Blood. These work but require duplicated setup and make results less directly comparable. An independent prototype demonstrates feasibility: 102 VM test roots and 4,096 seeded cases, 98 native macOS roots; a real cross-entropy discrepancy was confirmed and isolated. PyTorch CPU/MPS FP32 parity was exercised separately, not Blood GPU execution. The request is for reusable user-visible contracts, not adoption of a particular implementation or external patch.
+
+Related: #11765 addresses a full ML stack; the proposed capability is independent of the choice of training engine.

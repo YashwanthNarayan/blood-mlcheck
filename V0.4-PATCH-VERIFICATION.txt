@@ -1,0 +1,125 @@
+Supplied upstream paths: caller must verify pinned revisions.
+EXPERIMENT: candidate BloodTorch fix applied only to temporary copy.
+blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)
+Using supplied upstream source paths (caller must verify their revisions).
+query-v2 test scope=workspace
+mlcheck.seeded analytical gradient agrees with finite differences (depth 0, Direct) vm
+  pass cases=8
+mlcheck.seeded independent training traces (depth 0, Direct) vm
+  pass cases=8
+mlcheck_spark.BloodSpark seeded training (depth 0, Direct) vm
+  pass cases=8
+mlcheck_torch.bloodTorch seeded training (depth 0, Direct) vm
+  pass cases=8
+ok listed=0 picked=102 executed=102 passed=102 failed=0 skipped=0 refused=0
+query-v2 test scope=declarations
+mlcheck.seeded analytical gradient agrees with finite differences (depth 0, Direct) vm
+  pass cases=1024
+mlcheck.seeded independent training traces (depth 0, Direct) vm
+  pass cases=1024
+mlcheck_spark.BloodSpark seeded training (depth 0, Direct) vm
+  pass cases=1024
+mlcheck_torch.bloodTorch seeded training (depth 0, Direct) vm
+  pass cases=1024
+skipped mlcheck.Adam bias correction first and second step: not a seeded test
+skipped mlcheck.checkpoint rejects changed learning rate: not a seeded test
+skipped mlcheck.checkpoint rejects invalid version, truncation and NaN: not a seeded test
+skipped mlcheck.checkpoint resume yields bit identical reference state: not a seeded test
+skipped mlcheck.comparison handles opposite extreme numbers: not a seeded test
+skipped mlcheck.comparison identifies first wrong value: not a seeded test
+skipped mlcheck.comparison passes within tolerance: not a seeded test
+skipped mlcheck.comparison rejects NaN even against itself: not a seeded test
+skipped mlcheck.comparison rejects shape mismatch: not a seeded test
+skipped mlcheck.cross entropy equal shifted logits preserves log two: not a seeded test
+skipped mlcheck.cross entropy finite mean avoids sum overflow: not a seeded test
+skipped mlcheck.cross entropy is invariant to common logit shift: not a seeded test
+skipped mlcheck.cross entropy rejects invalid class: not a seeded test
+skipped mlcheck.earliest divergent stage is preserved: not a seeded test
+skipped mlcheck.equal infinities never pass comparison: not a seeded test
+skipped mlcheck.incorrect gradient is detected: not a seeded test
+skipped mlcheck.independent trainer agrees with reference: not a seeded test
+skipped mlcheck.invalid batch shape is rejected: not a seeded test
+skipped mlcheck.invalid tolerance is rejected: not a seeded test
+skipped mlcheck.known mean MSE SGD trace: not a seeded test
+skipped mlcheck.matrix dimensions reject integer overflow: not a seeded test
+skipped mlcheck.matrix product overflow is reported: not a seeded test
+skipped mlcheck.matrix shape mismatch is not hidden by flattening: not a seeded test
+skipped mlcheck.momentum two steps agree with known values: not a seeded test
+skipped mlcheck.mutation loss stage and exact witness: not a seeded test
+skipped mlcheck.mutation nonfinite gradient stage: not a seeded test
+skipped mlcheck.nonfinite inputs are rejected: not a seeded test
+skipped mlcheck.nonfinite tolerance rejected: not a seeded test
+skipped mlcheck.nonlinear neural network learns XOR with checked backpropagation: not a seeded test
+skipped mlcheck.opposite extreme logits reject unrepresentable row loss: not a seeded test
+skipped mlcheck.optimizer mutation localizes first moment: not a seeded test
+skipped mlcheck.optimizer rejects malformed state: not a seeded test
+skipped mlcheck.oracle PyTorch float64 cross entropy equal_2p24: not a seeded test
+skipped mlcheck.oracle PyTorch float64 cross entropy ordinary: not a seeded test
+skipped mlcheck.oracle PyTorch float64 cross entropy saturated: not a seeded test
+skipped mlcheck.oracle PyTorch float64 cross entropy shifted: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_0 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_1 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_2 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_3 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_4 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 linear_5 three step trace: not a seeded test
+skipped mlcheck.oracle PyTorch float64 matmul_0: not a seeded test
+skipped mlcheck.oracle PyTorch float64 matmul_1: not a seeded test
+skipped mlcheck.oracle PyTorch float64 matmul_2: not a seeded test
+skipped mlcheck.oracle PyTorch float64 matmul_3: not a seeded test
+skipped mlcheck.oracle PyTorch float64 matmul_4: not a seeded test
+skipped mlcheck.quadratic analytical gradient passes: not a seeded test
+skipped mlcheck.rectangular matrix multiplication known answer: not a seeded test
+skipped mlcheck.repeatability checks reference and exact repeat agreement: not a seeded test
+skipped mlcheck.row broadcast and reduction known answers: not a seeded test
+skipped mlcheck.training converges on known linear function: not a seeded test
+skipped mlcheck.update sign mutation is detected: not a seeded test
+skipped mlcheck.zero learning rate is rejected: not a seeded test
+skipped mlcheck.zero matrix dimensions rejected: not a seeded test
+skipped mlcheck.zero tolerance distinguishes neighboring floating values: not a seeded test
+skipped mlcheck_spark.BloodSpark actual forward backward and SGD: not a seeded test
+skipped mlcheck_spark.BloodSpark autograd cross entropy independently differentiated: not a seeded test
+skipped mlcheck_spark.BloodSpark exact same-backend repeatability: not a seeded test
+skipped mlcheck_spark.BloodSpark kernel contracts: not a seeded test
+skipped mlcheck_spark.BloodSpark large common logit shift remains stable: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 cross entropy equal_2p24: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 cross entropy ordinary: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 cross entropy saturated: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 cross entropy shifted: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_0 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_1 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_2 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_3 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_4 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 linear_5 three step trace: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 matmul_0: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 matmul_1: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 matmul_2: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 matmul_3: not a seeded test
+skipped mlcheck_spark.oracle PyTorch float64 matmul_4: not a seeded test
+skipped mlcheck_spark.spark matrix kernel tile boundary campaign: not a seeded test
+skipped mlcheck_torch.bloodTorch actual forward backward and SGD: not a seeded test
+skipped mlcheck_torch.bloodTorch actual optimizer state transitions: not a seeded test
+skipped mlcheck_torch.bloodTorch candidate fix cross entropy correctness: not a seeded test
+skipped mlcheck_torch.bloodTorch exact same-backend repeatability: not a seeded test
+skipped mlcheck_torch.bloodTorch kernel contracts: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 cross entropy equal_2p24 candidate fix: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 cross entropy ordinary: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 cross entropy saturated: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 cross entropy shifted: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_0 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_1 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_2 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_3 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_4 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 linear_5 three step trace: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 matmul_0: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 matmul_1: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 matmul_2: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 matmul_3: not a seeded test
+skipped mlcheck_torch.oracle PyTorch float32 matmul_4: not a seeded test
+skipped mlcheck_torch.torch matrix kernel tile boundary campaign: not a seeded test
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=98 refused=0
+ok: check
+ok: 0 lint findings
+Candidate patch verification completed (vm); upstream acceptance is not implied.

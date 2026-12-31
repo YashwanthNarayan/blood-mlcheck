@@ -25,6 +25,9 @@ fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/mlcheck-validation.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 cp -R "$base/mlcheck" "$work/core"
+if [[ -n "${MLCHECK_ORACLE_DIR:-}" ]]; then
+  cp "$MLCHECK_ORACLE_DIR/core_oracle_tests.blood" "$work/core/"
+fi
 if [[ "$mode" == integration ]]; then
   spark_rev=63490acdc23c0e99bac8cf8aa87589d7ae541046
   torch_rev=63ac3f7127c3d1bcff22587ac282985673de2a7b
@@ -66,6 +69,10 @@ for relative, token in [('spark/package.blood','test_deps:'), ('core/package.blo
 PY
   cp -R "$base/adapters/spark" "$work/spark_adapter"
   cp -R "$base/adapters/torch" "$work/torch_adapter"
+  if [[ -n "${MLCHECK_ORACLE_DIR:-}" ]]; then
+    cp "$MLCHECK_ORACLE_DIR/spark_oracle_tests.blood" "$work/spark_adapter/"
+    cp "$MLCHECK_ORACLE_DIR/torch_oracle_tests.blood" "$work/torch_adapter/"
+  fi
   cat >"$work/workspace.blood" <<'MANIFEST'
 Workspace { members: ["core", "spark", "torch", "spark_adapter", "torch_adapter"], toolchain: "0.0.28" }
 MANIFEST

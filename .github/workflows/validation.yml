@@ -54,3 +54,21 @@ jobs:
         env:
           MLCHECK_SEEDS: "1024"
         run: bash validate.sh integration "${{ matrix.engine }}"
+      - name: Install independent PyTorch CPU oracle
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/oracle-venv"
+          "$RUNNER_TEMP/oracle-venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1
+      - name: Cross-framework PyTorch comparison
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/oracle-venv/bin/python" -m unittest discover -s oracle -v
+          "$RUNNER_TEMP/oracle-venv/bin/python" oracle/generate.py --out "$RUNNER_TEMP/oracle-output"
+          MLCHECK_ORACLE_DIR="$RUNNER_TEMP/oracle-output" MLCHECK_SEEDS=128 bash validate.sh integration "${{ matrix.engine }}"
+      - name: Isolated candidate BloodTorch repair
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          MLCHECK_ORACLE_DIR="$RUNNER_TEMP/oracle-output" MLCHECK_SEEDS=128 bash verify-torch-fix.sh "${{ matrix.engine }}"

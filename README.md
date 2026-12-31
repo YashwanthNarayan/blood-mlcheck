@@ -1,6 +1,6 @@
-# Blood MLCheck v0.4.0 development
+# Blood MLCheck v0.4.0
 
-**Development branch — v0.3.0 remains the verified baseline on main.** This adds an independent PyTorch reference harness rather than a new training framework.
+An independent ML conformance and numerical correctness checker for Blood. v0.4 adds a PyTorch reference harness rather than a new training framework.
 
 ## Independent PyTorch oracle (v0.4)
 
@@ -28,7 +28,7 @@ MLCHECK_ORACLE_DIR="$PWD/oracle-output" bash verify-torch-fix.sh native
 
 This is an opt-in experiment; it does not change upstream or your checkout. The unpatched default validation remains the authoritative characterization.
 
-**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. **Native Apple Silicon:** 53/53 original-suite roots passed against the isolated proposed repair (Blood 0.0.28, Apple Clang 21.0.0; user-reported physical Mac). [Hosted v0.4 CI](https://github.com/YashwanthNarayan/blood-mlcheck/actions/runs/52922048512) passed all four jobs, with oracle and repair comparisons on Ubuntu only. Native macOS oracle comparisons and actual GPU parity remain pending. See V0.4-VERIFICATION.md.
+**Local Linux VM results:** 102/102 roots, 4,096 seeded cases, clean check and lint. The isolated proposed BloodTorch repair also passed 102/102 roots and 4,096 seeded cases; four Python harness unit tests passed. CUDA refusal was verified on this CPU-only machine. **Native Apple Silicon:** 98/98 expanded roots passed both with unmodified pinned sources (6.38 s) and with the isolated proposed repair (5.91 s); clean check and zero lint findings. The unmodified run includes known-divergence characterization; the repaired run checks correct loss. User-reported physical Mac, Blood 0.0.28 / Apple Clang 21.0.0. [Hosted v0.4 CI](https://github.com/YashwanthNarayan/blood-mlcheck/actions/runs/52922048512) passed all four jobs, with oracle and repair comparisons on Ubuntu only. PyTorch CPU-to-Metal FP32 parity passed on the physical Mac. Actual Blood GPU execution remains pending. See V0.4-VERIFICATION.md.
 
 ## Original v0.3.0 baseline and workflows
 An experimental, engine-neutral ML conformance package in Blood. This release
@@ -58,7 +58,7 @@ layout. That local-source path was tested; the Git download path was not tested
 here because Git rejected the environment's certificate chain. Git fetching was verified on macOS in v0.2.0 and v0.3.0. Keep TLS enabled.
 No upstream third-party source files or binaries are distributed in this repository.
 
-## Verified results
+## Historical v0.3 baseline results
 
 - 57 test roots passed on Blood v0.0.28 Linux VM (43 core, 14 adapter tests; one characterizes a known upstream divergence).
 - 4 seeded roots, 1,024 seeds each: 4,096 cases, 2,048 across real upstream engines.
@@ -73,7 +73,7 @@ No upstream third-party source files or binaries are distributed in this reposit
   that either external framework's native checkpoint format works.
 - Both adapters agree across five repeated executions of the same fixture
   (zero numerical tolerance, not a bitwise test of signed zeros).
-- v0.3.0 also passed 53/53 non-seeded native ARM64 macOS tests, with zero lint findings. Hosted CI and actual GPU execution remain pending. No performance benchmarks or GPU claims are made.
+- v0.3.0 also passed 53/53 non-seeded native ARM64 macOS tests, with zero lint findings. Hosted CI subsequently passed; actual Blood GPU execution remains pending. No performance benchmarks or GPU claims are made.
 
 ## Layout
 
@@ -81,13 +81,16 @@ No upstream third-party source files or binaries are distributed in this reposit
 - adapters/spark/: adapter for BloodSpark commit 63490acdc23c0e99bac8cf8aa87589d7ae541046
 - adapters/torch/: adapter for BloodTorch commit 63ac3f7127c3d1bcff22587ac282985673de2a7b
 - validate.sh: reproducible local verification runner
+- oracle/: independent PyTorch reference and optional device parity harness
+- verify-torch-fix.sh: opt-in isolated candidate repair experiment
+- V0.4-VERIFICATION.md: consolidated v0.4 verification evidence
 - VERIFICATION.txt and CORE-VERIFICATION.txt: actual observed logs
 - UPSTREAM-PROPOSAL.md: draft (not posted)
 - HARDWARE-VALIDATION.md: next hardware acceptance gates
 - UPSTREAM-BUG-REPORT.md: reproducible BloodTorch issue and proposed fix ([reported upstream](https://github.com/adeerkhan/bloodTorch/issues/1))
 - PATCH-EXPERIMENT.txt: isolated repaired-source VM results (55-test pre-boundary suite)
 - MACOS-V0.2-RESULTS.md and MACOS-V0.3-RESULTS.md: macOS validation results
-- .github/workflows/validation.yml: CI matrix with pinned toolchain SHA256s (initial hosted validation pending)
+- .github/workflows/validation.yml: CI matrix with pinned toolchain SHA256s
 
 Sources:
 https://github.com/gl00mt1t4n/bloodspark/tree/63490acdc23c0e99bac8cf8aa87589d7ae541046

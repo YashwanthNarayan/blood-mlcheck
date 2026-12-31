@@ -1,6 +1,6 @@
-# Draft: Reusable numerical conformance contracts for ML packages
+# Submitted proposal: Reusable numerical conformance contracts for ML packages
 
-Status: prepared for maintainer review; not filed upstream. Feature request, not a compiler bug or a proposed patch. Searched official open and closed issues for ML conformance / gradient verification; related broader ML-stack issue #11765 is distinct.
+Status: submitted as [anomalyco/blood#13630](https://github.com/anomalyco/blood/issues/13630); maintainer review pending. The posted issue is the authoritative submission. Feature request, not a compiler bug or a proposed patch. Searched official open and closed issues for ML conformance / gradient verification; related broader ML-stack issue #11765 is distinct.
 
 ## Problem
 

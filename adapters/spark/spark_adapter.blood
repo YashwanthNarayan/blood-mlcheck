@@ -152,10 +152,27 @@ test "BloodSpark exact same-backend repeatability" {
 }
 
 test "BloodSpark large common logit shift remains stable" {
-    let a = mlcheck.Matrix { rows: 1, cols: 2, data: [16777216.0, 16777216.0] }
+    let t = mlcheck.Tolerance { abs: 0.000001, rel: 0.0 }
     provide { SparkKernel } {
-        let r = mlcheck.check_cross_entropy(a, [0], mlcheck.Tolerance { abs: 0.000001, rel: 0.00001 })?
-        assert r.verdict == .Match
+        for magnitude in [1.0f64, 4194304.0, 8388608.0, 16777216.0] {
+            let a = mlcheck.Matrix { rows: 1, cols: 2, data: [magnitude, magnitude] }
+            let actual = mlcheck.Kernel.cross_entropy(a, [0])?
+            assert mlcheck.compare([0.6931471805599453], [actual], t)?.verdict == .Match
+        }
+    }
+}
+
+test "BloodSpark unequal logits preserve loss under common shift" {
+    let t = mlcheck.Tolerance { abs: 0.000001, rel: 0.0 }
+    let a = mlcheck.Matrix { rows: 1, cols: 3, data: [-4.0, 0.0, 4.0] }
+    provide { SparkKernel } {
+        let base = mlcheck.Kernel.cross_entropy(a, [1])?
+        assert mlcheck.compare([4.018479302594657], [base], t)?.verdict == .Match
+        for shift in [4194304.0f64, 8388608.0, 16777216.0] {
+            let b = mlcheck.Matrix { rows: 1, cols: 3, data: [shift - 4.0, shift, shift + 4.0] }
+            let actual = mlcheck.Kernel.cross_entropy(b, [1])?
+            assert mlcheck.compare([base], [actual], t)?.verdict == .Match
+        }
     }
 }
 
